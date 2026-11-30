@@ -17,6 +17,8 @@ interface Store {
   /** Saves the active workout. Returns its id, or null if nothing was logged (then it's discarded). */
   finishWorkout: () => string | null;
   discardWorkout: () => void;
+  /** Ask Claude for more cards, sentences and stories if they're running low (online only, throttled). */
+  topUpSpanish: () => Promise<void>;
   /** Re-target the plan to the schedule (after changing training days). */
   ensureSchedule: () => boolean;
   /** Save a note on the phone now; it's sent to GitHub once there's a connection. */
@@ -66,9 +68,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const topUpSpanish = useCallback(async () => {
     const s = ref.current;
     if (!s || !s.settings.apiKey || !navigator.onLine) return;
-    if (Date.now() - lastCards.current < 3 * 3600_000) return;
-    lastCards.current = Date.now();
     const st = stats(s.spanish);
+    // Every few hours normally; sooner when a practice session is running out of new words or stories.
+    const low = st.unseen < 6 || (st.storiesWaiting === 0 && st.seen >= 5);
+    if (Date.now() - lastCards.current < (low ? 10 * 60_000 : 3 * 3600_000)) return;
+    lastCards.current = Date.now();
     const jobs: Promise<void>[] = [];
     if (st.unseen < 12)
       jobs.push(
@@ -268,8 +272,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [commit, refreshPlan]);
 
   const value = useMemo(
-    () => (state ? { state, update, coachBusy, refreshPlan, startWorkout, finishWorkout, discardWorkout, ensureSchedule, addNote, deleteNote, syncNotes } : null),
-    [state, update, coachBusy, refreshPlan, startWorkout, finishWorkout, discardWorkout, ensureSchedule, addNote, deleteNote, syncNotes]
+    () => (state ? { state, update, coachBusy, refreshPlan, startWorkout, finishWorkout, discardWorkout, ensureSchedule, addNote, deleteNote, syncNotes, topUpSpanish } : null),
+    [state, update, coachBusy, refreshPlan, startWorkout, finishWorkout, discardWorkout, ensureSchedule, addNote, deleteNote, syncNotes, topUpSpanish]
   );
 
   if (!value) return <div className="boot" aria-busy="true" />;

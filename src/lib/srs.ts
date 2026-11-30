@@ -5,7 +5,7 @@
 // story (written by Claude, stored for offline) gives real reading practice.
 import { BASE_DECK } from '../data/spanish';
 import type { CardProgress, Context, SpanishCard, SpanishState, Story } from './types';
-import { shuffle } from './util';
+import { addDays, isoDate, shuffle } from './util';
 
 const MIN = 60_000;
 const DAY = 86_400_000;
@@ -63,7 +63,12 @@ export function stats(sp: SpanishState, now = Date.now()) {
   return { learning, due, mastered, seen, unseen, storiesWaiting, level: 1 + Math.floor(mastered / 25) };
 }
 
-export function pickCard(sp: SpanishState, now = Date.now(), lastId?: string): SpanishCard | null {
+/**
+ * Due cards first, then new words (up to the learning cap), then the card due soonest.
+ * `practice` is the Spanish tab: a session there can bring in a few more new words at once,
+ * as long as recent answers are mostly right.
+ */
+export function pickCard(sp: SpanishState, now = Date.now(), lastId?: string, practice = false): SpanishCard | null {
   const cards = allCards(sp);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const seen = Object.entries(sp.progress).filter(([id, p]) => p.box >= 1 && byId.has(id));
@@ -72,7 +77,9 @@ export function pickCard(sp: SpanishState, now = Date.now(), lastId?: string): S
   if (due.length) return byId.get(due[0][0])!;
 
   const learning = seen.filter(([, p]) => p.box <= 3).length;
-  if (learning < learningCap(sp)) {
+  const acc = recentAccuracy(sp);
+  const cap = learningCap(sp) + (practice && (acc === null || acc >= 0.65) ? 3 : 0);
+  if (learning < cap) {
     const fresh = cards.filter((c) => !sp.progress[c.id]).sort((a, b) => a.level - b.level);
     if (fresh.length) return fresh[0];
   }
@@ -217,8 +224,8 @@ export function buildQuestion(
   return { ...q, options, answerIndex: options.indexOf(correct) };
 }
 
-export function nextQuestion(sp: SpanishState, now = Date.now(), lastId?: string, rand: () => number = Math.random): Question | null {
-  const card = pickCard(sp, now, lastId);
+export function nextQuestion(sp: SpanishState, now = Date.now(), lastId?: string, rand: () => number = Math.random, practice = false): Question | null {
+  const card = pickCard(sp, now, lastId, practice);
   if (!card) return null;
   const p = sp.progress[card.id];
   const ctxs = contextsFor(card, sp);
@@ -227,16 +234,41 @@ export function nextQuestion(sp: SpanishState, now = Date.now(), lastId?: string
   return buildQuestion(card, modeFor(p), allCards(sp), rand, context);
 }
 
+/** Counts one answered card or story toward today (keeps the last 90 days). */
+function countDay(sp: SpanishState, now: number): Record<string, number> {
+  const today = isoDate(new Date(now));
+  const cutoff = isoDate(addDays(new Date(now), -90));
+  const kept = Object.fromEntries(Object.entries(sp.daily ?? {}).filter(([d]) => d >= cutoff));
+  return { ...kept, [today]: (kept[today] ?? 0) + 1 };
+}
+
+export const todayCount = (sp: SpanishState, now = Date.now()) => sp.daily?.[isoDate(new Date(now))] ?? 0;
+
+/** Days in a row with any practice, counting today if done, else up to yesterday. */
+export function streak(sp: SpanishState, now = Date.now()): number {
+  const d = sp.daily ?? {};
+  let day = new Date(now);
+  if (!d[isoDate(day)]) day = addDays(day, -1);
+  let n = 0;
+  while (d[isoDate(day)]) {
+    n++;
+    day = addDays(day, -1);
+  }
+  return n;
+}
+
 /**
  * Record an answer. A right answer after peeking at the hint keeps the card
- * where it is instead of moving it up.
+ * where it is instead of moving it up. So does a right answer before the card
+ * was due (extra practice): it doesn't jump ahead, but a miss still sends it back.
  */
 export function answer(sp: SpanishState, cardId: string, correct: boolean, now = Date.now(), hinted = false): SpanishState {
   const prev = sp.progress[cardId] ?? { box: 0, due: now, seen: 0, correct: 0, last: 0 };
-  const box = !correct ? 1 : hinted ? Math.max(1, prev.box) : Math.min(MAX_BOX, Math.max(1, prev.box + 1));
+  const early = prev.box >= 1 && prev.due > now;
+  const box = !correct ? 1 : hinted || early ? Math.max(1, prev.box) : Math.min(MAX_BOX, Math.max(1, prev.box + 1));
   const next: CardProgress = {
     box,
-    due: now + INTERVALS[box],
+    due: correct && early ? prev.due : now + INTERVALS[box],
     seen: prev.seen + 1,
     correct: prev.correct + (correct && !hinted ? 1 : 0),
     last: now
@@ -244,7 +276,8 @@ export function answer(sp: SpanishState, cardId: string, correct: boolean, now =
   return {
     ...sp,
     progress: { ...sp.progress, [cardId]: next },
-    recent: [...sp.recent, correct && !hinted].slice(-30)
+    recent: [...sp.recent, correct && !hinted].slice(-30),
+    daily: countDay(sp, now)
   };
 }
 
@@ -252,8 +285,12 @@ export function answer(sp: SpanishState, cardId: string, correct: boolean, now =
 
 export const nextStory = (sp: SpanishState): Story | null => sp.stories.find((s) => !s.seenAt) ?? null;
 
-export function markStory(sp: SpanishState, id: string, correct: boolean): SpanishState {
-  return { ...sp, stories: sp.stories.map((s) => (s.id === id ? { ...s, seenAt: new Date().toISOString(), correct } : s)).slice(-40) };
+export function markStory(sp: SpanishState, id: string, correct: boolean, now = Date.now()): SpanishState {
+  return {
+    ...sp,
+    stories: sp.stories.map((s) => (s.id === id ? { ...s, seenAt: new Date(now).toISOString(), correct } : s)).slice(-40),
+    daily: countDay(sp, now)
+  };
 }
 
 // ───────── validating what Claude writes ─────────

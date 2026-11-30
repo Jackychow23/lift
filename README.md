@@ -79,6 +79,8 @@ The key stays on the phone. It's never put in backups and never sent anywhere ex
 
 ## Spanish cards
 
+- **Spanish tab:** practice any time, not just between sets. It shows today's count against a daily goal (20 cards; change it in **Settings → Rest timer + Spanish**) and a streak. A session there can bring in a few more new words at once while your answers are mostly right. Reviewing a card before it's due is extra practice: a right answer doesn't push it ahead, a miss sends it back. When new words or stories run low, it asks Claude for more as soon as you're online.
+- **Spanish shortcut:** long-press the Lift icon on the home screen → **Spanish** opens straight into practice. Drag that shortcut onto the home screen to give it its own icon.
 - Each card teaches a word inside a short sentence, as multiple choice. Every built-in word has a memory hook (e.g. mano → manual); tap **Hint** to see it first. A right answer after a hint doesn't move the card up.
 - The same word shows up in different sentences on later reviews: other deck sentences that use it, plus new ones Claude writes.
 - Question types rotate: what the word means, fill in the blank, what the whole sentence means, and how to say it in Spanish.
@@ -97,6 +99,7 @@ The key stays on the phone. It's never put in backups and never sent anywhere ex
 | Training days | In the app: **Settings → Training days** |
 | Dumbbells, cable and machine steps, attachments, legs on/off | In the app: **Settings → Gym equipment** |
 | Where notes are sent | In the app: **Settings → Notes** |
+| Spanish daily goal, what Spanish is for | In the app: **Settings → Rest timer + Spanish** |
 | Exercises, how-to notes, "feel it here / not here" | `src/data/exercises.ts` (photos go in `public/exercises/<id>/0.webp` and `1.webp`) |
 | Spanish starter deck | `src/data/spanish.ts` |
 | Built-in A/B workouts, weekly schedule, light-day rules, progression, safety rails | `src/lib/planner.ts` |

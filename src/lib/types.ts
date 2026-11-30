@@ -158,6 +158,8 @@ export interface Settings {
   aboutMe: string;
   /** What the Spanish cards and stories should be about. Claude reads it when writing new ones. */
   spanishFocus: string;
+  /** Cards a day to aim for on the Spanish tab. */
+  spanishDailyGoal: number;
   /** GitHub token (Issues: read and write on one repo) for sending notes. Stays on this phone. */
   githubToken: string;
   /** owner/repo the notes go to as issues. */
@@ -231,6 +233,8 @@ export interface SpanishState {
   /** Extra sentences per card id, written by Claude. */
   contexts: Record<string, Context[]>;
   stories: Story[];
+  /** Cards + stories answered per day (YYYY-MM-DD), last 90 days. */
+  daily: Record<string, number>;
 }
 
 export interface Assessment {

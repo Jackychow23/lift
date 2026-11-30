@@ -27,3 +27,6 @@ export const IconPlus = () => (
 export const IconSpeaker = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" {...base}><path d="M11 5L6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg>
 );
+export const IconSpanish = () => (
+  <svg width="22" height="22" viewBox="0 0 24 24" {...base}><path d="M4 5h16v11H11l-5 4v-4H4z" /><path d="M8 9h8M8 12.5h5" /></svg>
+);

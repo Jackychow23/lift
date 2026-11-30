@@ -10,16 +10,17 @@ let cardsSinceStory = 0;
 
 type Item = { kind: 'card'; q: Question } | { kind: 'story'; story: Story };
 
-function pickItem(sp: SpanishState): Item | null {
+function pickItem(sp: SpanishState, practice: boolean): Item | null {
   const story = cardsSinceStory >= 3 ? nextStory(sp) : null;
   if (story) return { kind: 'story', story };
-  const q = nextQuestion(sp, Date.now(), lastCardId);
+  const q = nextQuestion(sp, Date.now(), lastCardId, Math.random, practice);
   return q ? { kind: 'card', q } : null;
 }
 
-export default function Flashcard() {
+/** `practice` = the Spanish tab (vs. a card during a rest): a few more new words at a time. */
+export default function Flashcard({ practice = false }: { practice?: boolean }) {
   const { state, update } = useStore();
-  const [item, setItem] = useState<Item | null>(() => pickItem(state.spanish));
+  const [item, setItem] = useState<Item | null>(() => pickItem(state.spanish, practice));
   const [picked, setPicked] = useState<number | null>(null);
   const [hinted, setHinted] = useState(false);
   const [showEn, setShowEn] = useState(false);
@@ -32,13 +33,13 @@ export default function Flashcard() {
     setPicked(null);
     setHinted(false);
     setShowEn(false);
-    setItem(pickItem(state.spanish));
+    setItem(pickItem(state.spanish, practice));
   };
 
   const header = (label: string) => (
     <div className="between">
       <span className="label" style={{ color: 'var(--info)' }}>{label}</span>
-      <span className="small">{st.learning} learning · {st.due} due</span>
+      {!practice && <span className="small">{st.learning} learning · {st.due} due</span>}
     </div>
   );
 

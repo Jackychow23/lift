@@ -252,6 +252,19 @@ export default function SettingsScreen() {
         </label>
         <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>Claude reads this when it writes new words, example sentences and mini-stories. Change it when your plans change.</p>
         <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => set({ spanishFocus: DEFAULT_SPANISH_FOCUS })}>Reset to the Tulum trip</button>
+        <label className="field">
+          <span>Daily goal on the Spanish tab (cards)</span>
+          <input
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={200}
+            value={s.spanishDailyGoal}
+            onChange={(e) => Number(e.target.value) > 0 && set({ spanishDailyGoal: Math.min(200, Math.round(Number(e.target.value))) })}
+            style={{ maxWidth: 120 }}
+          />
+        </label>
         <div className="between" style={{ gap: 10 }}>
           <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>
             {!canSpeak()

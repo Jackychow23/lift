@@ -23,7 +23,7 @@ import {
   station,
   weekInfo
 } from './planner';
-import { answer, buildQuestion, maskAnswer, stripArticle, cleanStories, contextsFor, findHighlight, nextQuestion, pickCard, stats } from './srs';
+import { answer, buildQuestion, cleanStories, contextsFor, findHighlight, maskAnswer, nextQuestion, pickCard, stats, streak, stripArticle, todayCount } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -480,6 +480,46 @@ describe('notes', () => {
 });
 
 describe('Spanish cards', () => {
+  it('extra practice before a card is due never pushes it ahead, but a miss still counts', () => {
+    const now = new Date(2026, 10, 29, 20, 0).getTime();
+    let sp = freshState().spanish;
+    const id = BASE_DECK[0].id;
+    sp = { ...sp, progress: { [id]: { box: 4, due: now + 2 * 86_400_000, seen: 4, correct: 4, last: now - 86_400_000 } } };
+    const right = answer(sp, id, true, now);
+    expect(right.progress[id].box).toBe(4);
+    expect(right.progress[id].due).toBe(now + 2 * 86_400_000);
+    expect(answer(sp, id, false, now).progress[id].box).toBe(1);
+    // Once it's due, a right answer moves it up as usual.
+    expect(answer(sp, id, true, now + 3 * 86_400_000).progress[id].box).toBe(5);
+  });
+
+  it('the Spanish tab brings in a few more new words than a rest break does', () => {
+    const now = Date.now();
+    let sp = freshState().spanish;
+    const progress: typeof sp.progress = {};
+    BASE_DECK.slice(0, 9).forEach((c) => (progress[c.id] = { box: 2, due: now + 600_000, seen: 2, correct: 2, last: now }));
+    sp = { ...sp, progress, recent: Array(20).fill(true) };
+    const learningIds = new Set(Object.keys(progress));
+    expect(learningIds.has(pickCard(sp, now)!.id)).toBe(true); // at the cap: reviews early
+    expect(learningIds.has(pickCard(sp, now, undefined, true)!.id)).toBe(false); // practice: a new word
+    // Shaky recent answers: no extra new words, even on the tab.
+    const shaky = { ...sp, recent: Array(20).fill(false) };
+    expect(learningIds.has(pickCard(shaky, now, undefined, true)!.id)).toBe(true);
+  });
+
+  it('counts cards per day and keeps a streak', () => {
+    const day = (d: number, h = 12) => new Date(2026, 10, 20 + d, h).getTime();
+    let sp = freshState().spanish;
+    const id = BASE_DECK[1].id;
+    for (const d of [0, 1, 2]) for (let k = 0; k < 3; k++) sp = answer(sp, id, true, day(d, 9 + k));
+    expect(todayCount(sp, day(2))).toBe(3);
+    expect(streak(sp, day(2))).toBe(3);
+    expect(streak(sp, day(3, 8))).toBe(3); // nothing yet today: yesterday still counts
+    expect(todayCount(sp, day(3, 8))).toBe(0);
+    expect(streak(sp, day(4))).toBe(0); // missed a whole day
+    expect(migrate({ settings: {}, sessions: [], spanish: { progress: {} } }).spanish.daily).toEqual({});
+  });
+
   it('never leaves the Spanish word in the English it shows (colectivo → shared van)', () => {
     const sp = freshState().spanish;
     const leaks: string[] = [];
