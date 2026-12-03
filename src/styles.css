@@ -81,6 +81,12 @@ a { color: var(--accent); }
 .nav button { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 76px; min-height: 48px; border: none; background: none; color: var(--muted); font-size: 12px; font-weight: 500; }
 .nav button[aria-current='page'] { color: var(--accent); font-weight: 600; }
 
+.word-meter { display: flex; flex-direction: column; gap: 6px; }
+.word-meter-bar { display: flex; gap: 4px; }
+.word-meter-bar span { flex: 1; height: 6px; border-radius: 3px; transition: background 0.3s; }
+.word-meter-bar span.gap { margin-left: 6px; }
+.deck-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--raised); }
+.deck-bar > div { height: 100%; transition: width 0.3s; }
 .progress { height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
 .progress > div { height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.3s; }
 

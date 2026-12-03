@@ -280,7 +280,7 @@ export default function SettingsScreen() {
           )}
         </div>
         <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>
-          Spanish: level {sp.level} · {sp.seen} words seen · {sp.mastered} well learned · {sp.unseen} new waiting
+          Spanish: level {sp.level} · {sp.learned} learned · {sp.learning} learning · {sp.unseen} new waiting
           {state.spanish.extraCards.length ? ` · ${state.spanish.extraCards.length} written by Claude` : ''}.
         </p>
       </section>

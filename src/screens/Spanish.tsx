@@ -24,10 +24,22 @@ export default function Spanish() {
     <div className="screen">
       <div className="stack" style={{ gap: 4 }}>
         <h1 className="h1" style={{ fontSize: 34 }}>Español</h1>
-        <p className="sub" style={{ margin: 0 }}>
-          Level {st.level} · {st.mastered} words known · {st.learning} learning
-        </p>
+        <p className="sub" style={{ margin: 0 }}>Level {st.level}</p>
       </div>
+
+      <section className="card stack" aria-label="Your words">
+        <div className="between">
+          <span style={{ fontSize: 15, fontWeight: 600 }}>Words</span>
+          <span className="small">{st.total} in the deck</span>
+        </div>
+        <div className="deck-bar" aria-hidden="true">
+          <div style={{ width: `${(st.learned / st.total) * 100}%`, background: 'var(--good)' }} />
+          <div style={{ width: `${(st.learning / st.total) * 100}%`, background: 'var(--info)' }} />
+        </div>
+        <span className="small">
+          <span style={{ color: 'var(--good-ink)' }}>{st.learned} learned</span> · <span style={{ color: 'var(--info)' }}>{st.learning} learning</span> · {st.unseen} new
+        </span>
+      </section>
 
       <section className="card stack" aria-label="Today's Spanish">
         <div className="between">
@@ -48,7 +60,7 @@ export default function Spanish() {
       <Flashcard practice />
 
       <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>
-        {st.due} due for review · {st.unseen} new words left
+        {st.due} due for review
         {!online && st.unseen < 6 ? ' · more words arrive once you’re online' : ''}
       </p>
     </div>

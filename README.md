@@ -79,6 +79,8 @@ The key stays on the phone. It's never put in backups and never sent anywhere ex
 
 ## Spanish cards
 
+- **How words move:** a new word goes through two quick learning steps (back after ~2 min, then ~15 min) and is **learned** after the next right answer; then it comes back after 1, 3, 7, 16 and 35 days. A miss sends it back to the start. After each answer a bar shows where that word stands (blue = learning steps, green = learned and how strong), and the Spanish tab shows the whole deck: learned · learning · new.
+- **No looping:** learned words don't count toward the words being learned at once (up to 4–12, more when you're getting them right), so they never hold up new words, and the last few cards aren't repeated if anything else is available.
 - **Spanish tab:** practice any time, not just between sets. It shows today's count against a daily goal (20 cards; change it in **Settings → Rest timer + Spanish**) and a streak. A session there can bring in a few more new words at once while your answers are mostly right. Reviewing a card before it's due is extra practice: a right answer doesn't push it ahead, a miss sends it back. When new words or stories run low, it asks Claude for more as soon as you're online.
 - **Spanish shortcut:** long-press the Lift icon on the home screen → **Spanish** opens straight into practice. Drag that shortcut onto the home screen to give it its own icon.
 - Each card teaches a word inside a short sentence, as multiple choice. Every built-in word has a memory hook (e.g. mano → manual); tap **Hint** to see it first. A right answer after a hint doesn't move the card up.

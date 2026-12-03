@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { answer, markStory, nextQuestion, nextStory, stats, type Question } from '../lib/srs';
+import { answer, LEARNED_BOX, markStory, MAX_BOX, nextQuestion, nextStory, stats, wordProgress, type Question, type WordProgress } from '../lib/srs';
 import { useStore } from '../lib/store';
 import SpeakButton from './SpeakButton';
 import type { SpanishState, Story } from '../lib/types';
 
-// Remembered across rest periods within a session.
-let lastCardId: string | undefined;
+// Remembered across rest periods within a session: the last few cards, so they're spread out.
+let recentIds: string[] = [];
 let cardsSinceStory = 0;
 
 type Item = { kind: 'card'; q: Question } | { kind: 'story'; story: Story };
@@ -13,7 +13,7 @@ type Item = { kind: 'card'; q: Question } | { kind: 'story'; story: Story };
 function pickItem(sp: SpanishState, practice: boolean): Item | null {
   const story = cardsSinceStory >= 3 ? nextStory(sp) : null;
   if (story) return { kind: 'story', story };
-  const q = nextQuestion(sp, Date.now(), lastCardId, Math.random, practice);
+  const q = nextQuestion(sp, Date.now(), recentIds, Math.random, practice);
   return q ? { kind: 'card', q } : null;
 }
 
@@ -24,6 +24,7 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
   const [picked, setPicked] = useState<number | null>(null);
   const [hinted, setHinted] = useState(false);
   const [showEn, setShowEn] = useState(false);
+  const [prog, setProg] = useState<WordProgress | null>(null);
   const st = stats(state.spanish);
 
   if (!item) return null;
@@ -33,6 +34,7 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
     setPicked(null);
     setHinted(false);
     setShowEn(false);
+    setProg(null);
     setItem(pickItem(state.spanish, practice));
   };
 
@@ -98,9 +100,13 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
   const q = item.q;
   const pick = (i: number) => {
     setPicked(i);
-    lastCardId = q.card.id;
+    recentIds = [...recentIds.filter((x) => x !== q.card.id), q.card.id].slice(-5);
     cardsSinceStory += 1;
-    update((cur) => ({ ...cur, spanish: answer(cur.spanish, q.card.id, i === q.answerIndex, Date.now(), hinted) }));
+    const now = Date.now();
+    const right = i === q.answerIndex;
+    const before = state.spanish.progress[q.card.id];
+    setProg(wordProgress(before, answer(state.spanish, q.card.id, right, now, hinted).progress[q.card.id], right, now, hinted));
+    update((cur) => ({ ...cur, spanish: answer(cur.spanish, q.card.id, right, now, hinted) }));
   };
 
   return (
@@ -131,6 +137,7 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
       {answered && (
         <div className="stack">
           <p className="body" style={{ color: 'var(--text-2)', fontSize: 14 }}>{q.explain}</p>
+          {prog && <WordMeter prog={prog} />}
           <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
             <SpeakButton text={q.card.word} label={q.card.word} />
             {q.promptLang !== 'es' && <SpeakButton text={q.context.es} label="Sentence" />}
@@ -139,5 +146,24 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
         </div>
       )}
     </section>
+  );
+}
+
+/** Where this word stands: two learning steps, then learned and getting stronger. */
+function WordMeter({ prog }: { prog: WordProgress }) {
+  const color = (b: number) =>
+    b > prog.box ? 'var(--raised)' : prog.box >= LEARNED_BOX ? 'var(--good)' : prog.tone === 'reset' ? 'var(--bad)' : 'var(--info)';
+  const label = prog.box >= LEARNED_BOX ? `Learned, strength ${prog.box - LEARNED_BOX + 1} of ${MAX_BOX - LEARNED_BOX + 1}` : `Learning, step ${prog.box} of ${LEARNED_BOX - 1}`;
+  return (
+    <div className="word-meter" role="status" aria-label={`${label}. ${prog.text}`}>
+      <div className="word-meter-bar" aria-hidden="true">
+        {Array.from({ length: MAX_BOX }, (_, k) => k + 1).map((b) => (
+          <span key={b} className={b === LEARNED_BOX ? 'gap' : undefined} style={{ background: color(b) }} />
+        ))}
+      </div>
+      <span className="small" style={{ color: prog.tone === 'learned' ? 'var(--good-ink)' : prog.tone === 'reset' ? 'var(--bad-ink)' : 'var(--text-2)' }}>
+        {prog.text}
+      </span>
+    </div>
   );
 }

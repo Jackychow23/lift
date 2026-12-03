@@ -12,6 +12,15 @@ const DAY = 86_400_000;
 /** Wait before a card is due again, by box (index = box). */
 export const INTERVALS = [0, 2 * MIN, 15 * MIN, 1 * DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY];
 export const MAX_BOX = INTERVALS.length - 1;
+/**
+ * Boxes 1–2 are the learning steps (minutes apart). From box 3 on, a word is learned: it
+ * comes back after days, and no longer counts toward the words being learned at once.
+ */
+export const LEARNED_BOX = 3;
+/** Never more than this many words in the learning steps at once. */
+export const MAX_LEARNING = 12;
+/** Cards seen in the last few turns aren't picked again if anything else will do. */
+export const RECENT_SPREAD = 3;
 
 export type Mode = 'word' | 'cloze' | 'sentence' | 'reverse';
 
@@ -42,51 +51,66 @@ export function recentAccuracy(sp: SpanishState): number | null {
   return r.filter(Boolean).length / r.length;
 }
 
-/** How many words can be "in learning" at once — grows when you're getting them right. */
+/** How many words can be in the learning steps at once — more when you're getting them right. */
 export function learningCap(sp: SpanishState): number {
   const acc = recentAccuracy(sp);
-  if (acc === null) return 5;
-  if (acc >= 0.85) return 9;
-  if (acc >= 0.65) return 6;
-  return 3;
+  if (acc === null) return 6;
+  if (acc >= 0.85) return 10;
+  if (acc >= 0.65) return 8;
+  return 4;
 }
 
 export function stats(sp: SpanishState, now = Date.now()) {
   const ids = new Set(allCards(sp).map((c) => c.id));
   const entries = Object.entries(sp.progress).filter(([id]) => ids.has(id)).map(([, p]) => p);
-  const learning = entries.filter((p) => p.box >= 1 && p.box <= 3).length;
+  const learning = entries.filter((p) => p.box >= 1 && p.box < LEARNED_BOX).length;
+  const learned = entries.filter((p) => p.box >= LEARNED_BOX).length;
   const due = entries.filter((p) => p.box >= 1 && p.due <= now).length;
   const mastered = entries.filter((p) => p.box >= 5).length;
   const seen = entries.filter((p) => p.box >= 1).length;
+  const total = allCards(sp).length;
   const unseen = allCards(sp).filter((c) => !sp.progress[c.id]).length;
   const storiesWaiting = sp.stories.filter((s) => !s.seenAt).length;
-  return { learning, due, mastered, seen, unseen, storiesWaiting, level: 1 + Math.floor(mastered / 25) };
+  return { learning, learned, due, mastered, seen, unseen, total, storiesWaiting, level: 1 + Math.floor(mastered / 25) };
 }
 
 /**
- * Due cards first, then new words (up to the learning cap), then the card due soonest.
+ * Which card next:
+ * 1. a card that's due (not one of the last few shown);
+ * 2. a new word, while fewer than the cap are in the learning steps. Learned words (box 3+,
+ *    back in days) don't count, so they never hold up new words;
+ * 3. otherwise extra practice on the words still being learned, spread out so no two cards
+ *    ping-pong; learned words only if there's nothing else.
  * `practice` is the Spanish tab: a session there can bring in a few more new words at once,
  * as long as recent answers are mostly right.
+ * `recent` is the ids shown most recently (newest last).
  */
-export function pickCard(sp: SpanishState, now = Date.now(), lastId?: string, practice = false): SpanishCard | null {
+export function pickCard(sp: SpanishState, now = Date.now(), recent: string | string[] = [], practice = false): SpanishCard | null {
   const cards = allCards(sp);
   const byId = new Map(cards.map((c) => [c.id, c]));
+  const avoid = new Set((Array.isArray(recent) ? recent : [recent]).slice(-RECENT_SPREAD));
   const seen = Object.entries(sp.progress).filter(([id, p]) => p.box >= 1 && byId.has(id));
+  const fresh = cards.filter((c) => !sp.progress[c.id]).sort((a, b) => a.level - b.level);
 
-  const due = seen.filter(([id, p]) => p.due <= now && id !== lastId).sort((a, b) => a[1].due - b[1].due);
+  const due = seen.filter(([, p]) => p.due <= now).sort((a, b) => a[1].due - b[1].due);
+  const dueOk = due.filter(([id]) => !avoid.has(id));
+  if (dueOk.length) return byId.get(dueOk[0][0])!;
+
+  const learning = seen.filter(([, p]) => p.box < LEARNED_BOX);
+  const acc = recentAccuracy(sp);
+  const cap = Math.min(MAX_LEARNING, learningCap(sp) + (practice && (acc === null || acc >= 0.65) ? 3 : 0));
+  if (fresh.length && learning.length < cap) return fresh[0];
+
+  // Only recently shown cards are due: show one anyway rather than nothing.
   if (due.length) return byId.get(due[0][0])!;
 
-  const learning = seen.filter(([, p]) => p.box <= 3).length;
-  const acc = recentAccuracy(sp);
-  const cap = learningCap(sp) + (practice && (acc === null || acc >= 0.65) ? 3 : 0);
-  if (learning < cap) {
-    const fresh = cards.filter((c) => !sp.progress[c.id]).sort((a, b) => a.level - b.level);
-    if (fresh.length) return fresh[0];
-  }
-
-  const soonest = seen.filter(([id]) => id !== lastId).sort((a, b) => a[1].due - b[1].due);
-  if (soonest.length) return byId.get(soonest[0][0])!;
-  return cards.find((c) => c.id !== lastId) ?? cards[0] ?? null;
+  // Nothing due: extra practice on the words being learned, the one waiting longest first.
+  const byLast = (a: [string, CardProgress], b: [string, CardProgress]) => a[1].last - b[1].last;
+  const drill = learning.filter(([id]) => !avoid.has(id)).sort(byLast);
+  if (drill.length) return byId.get(drill[0][0])!;
+  const anySeen = seen.filter(([id]) => !avoid.has(id)).sort(byLast);
+  if (anySeen.length) return byId.get(anySeen[0][0])!;
+  return fresh[0] ?? cards.find((c) => !avoid.has(c.id)) ?? cards[0] ?? null;
 }
 
 /** New words start with meaning; later reviews rotate through harder, more varied tasks. */
@@ -224,8 +248,8 @@ export function buildQuestion(
   return { ...q, options, answerIndex: options.indexOf(correct) };
 }
 
-export function nextQuestion(sp: SpanishState, now = Date.now(), lastId?: string, rand: () => number = Math.random, practice = false): Question | null {
-  const card = pickCard(sp, now, lastId, practice);
+export function nextQuestion(sp: SpanishState, now = Date.now(), recent: string | string[] = [], rand: () => number = Math.random, practice = false): Question | null {
+  const card = pickCard(sp, now, recent, practice);
   if (!card) return null;
   const p = sp.progress[card.id];
   const ctxs = contextsFor(card, sp);
@@ -264,7 +288,10 @@ export function streak(sp: SpanishState, now = Date.now()): number {
  */
 export function answer(sp: SpanishState, cardId: string, correct: boolean, now = Date.now(), hinted = false): SpanishState {
   const prev = sp.progress[cardId] ?? { box: 0, due: now, seen: 0, correct: 0, last: 0 };
-  const early = prev.box >= 1 && prev.due > now;
+  // Early = before it was due. In the learning steps (minutes apart), half the wait is enough;
+  // a learned word (days apart) has to wait until it's due to move up.
+  const waited = now - (prev.due - INTERVALS[prev.box]);
+  const early = prev.box >= 1 && prev.due > now && !(prev.box < LEARNED_BOX && waited >= INTERVALS[prev.box] / 2);
   const box = !correct ? 1 : hinted || early ? Math.max(1, prev.box) : Math.min(MAX_BOX, Math.max(1, prev.box + 1));
   const next: CardProgress = {
     box,
@@ -279,6 +306,40 @@ export function answer(sp: SpanishState, cardId: string, correct: boolean, now =
     recent: [...sp.recent, correct && !hinted].slice(-30),
     daily: countDay(sp, now)
   };
+}
+
+// ───────── how a word is doing, in words ─────────
+
+const inWords = (ms: number): string => {
+  if (ms <= 3 * MIN) return 'in a couple of minutes';
+  if (ms < 50 * MIN) return `in about ${Math.round(ms / MIN / 5) * 5 || 5} min`;
+  if (ms < 20 * 3600_000) return `in about ${Math.round(ms / 3600_000)} h`;
+  const days = Math.round(ms / DAY);
+  return days <= 1 ? 'tomorrow' : `in ${days} days`;
+};
+
+export interface WordProgress {
+  /** Box after the answer: 1–2 learning steps, 3+ learned (up to MAX_BOX). */
+  box: number;
+  tone: 'new' | 'up' | 'learned' | 'same' | 'reset';
+  text: string;
+}
+
+/** What just happened to this word, for the line under the card. */
+export function wordProgress(before: CardProgress | undefined, after: CardProgress, correct: boolean, now = Date.now(), hinted = false): WordProgress {
+  const when = inWords(after.due - now);
+  const toGo = LEARNED_BOX - after.box;
+  const steps = toGo === 1 ? '1 more right answer to learn it' : `${toGo} more right answers to learn it`;
+  if (!correct)
+    return { box: after.box, tone: 'reset', text: before?.box ? `Back to the start. It comes back ${when}.` : `New word. It comes back ${when}.` };
+  if (!before || before.box === 0) return { box: after.box, tone: 'new', text: `New word: ${steps}. Next ${when}.` };
+  if (after.box > before.box) {
+    if (after.box === LEARNED_BOX) return { box: after.box, tone: 'learned', text: `Learned! Next review ${when}.` };
+    if (after.box > LEARNED_BOX) return { box: after.box, tone: 'learned', text: `Stronger. Next review ${when}.` };
+    return { box: after.box, tone: 'up', text: `Learning: ${steps}. Next ${when}.` };
+  }
+  if (hinted) return { box: after.box, tone: 'same', text: `Right with the hint, so it stays at this step. Next ${when}.` };
+  return { box: after.box, tone: 'same', text: `Right! It's ahead of schedule, so it stays at this step. Next ${when}.` };
 }
 
 // ───────── stories ─────────

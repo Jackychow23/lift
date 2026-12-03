@@ -23,7 +23,7 @@ import {
   station,
   weekInfo
 } from './planner';
-import { answer, buildQuestion, cleanStories, contextsFor, findHighlight, maskAnswer, nextQuestion, pickCard, stats, streak, stripArticle, todayCount } from './srs';
+import { answer, buildQuestion, cleanStories, contextsFor, findHighlight, maskAnswer, nextQuestion, pickCard, stats, streak, stripArticle, todayCount, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -497,7 +497,7 @@ describe('Spanish cards', () => {
     const now = Date.now();
     let sp = freshState().spanish;
     const progress: typeof sp.progress = {};
-    BASE_DECK.slice(0, 9).forEach((c) => (progress[c.id] = { box: 2, due: now + 600_000, seen: 2, correct: 2, last: now }));
+    BASE_DECK.slice(0, 10).forEach((c) => (progress[c.id] = { box: 2, due: now + 600_000, seen: 2, correct: 2, last: now }));
     sp = { ...sp, progress, recent: Array(20).fill(true) };
     const learningIds = new Set(Object.keys(progress));
     expect(learningIds.has(pickCard(sp, now)!.id)).toBe(true); // at the cap: reviews early
@@ -505,6 +505,56 @@ describe('Spanish cards', () => {
     // Shaky recent answers: no extra new words, even on the tab.
     const shaky = { ...sp, recent: Array(20).fill(false) };
     expect(learningIds.has(pickCard(shaky, now, undefined, true)!.id)).toBe(true);
+  });
+
+  it("doesn't loop a few words: learned words free up room for new ones, and repeats are spread out", () => {
+    // Regression: 15 minutes a day on the Spanish tab used to show the same 2 words ~25 times
+    // each on day 2, because words waiting a day still counted as "learning" and held up new ones.
+    let sp = freshState().spanish;
+    const start = new Date(2026, 11, 1, 20, 0).getTime();
+    const distinctByDay: number[] = [];
+    let recent: string[] = [];
+    for (let day = 0; day < 3; day++) {
+      const counts = new Map<string, number>();
+      for (let k = 0; k < 60; k++) {
+        const t = start + day * 86_400_000 + k * 15_000;
+        const q = nextQuestion(sp, t, recent, () => 0.3, true)!;
+        recent = [...recent, q.card.id].slice(-5);
+        counts.set(q.card.id, (counts.get(q.card.id) ?? 0) + 1);
+        sp = answer(sp, q.card.id, k % 10 !== 9, t); // 90% right
+      }
+      expect(Math.max(...counts.values())).toBeLessThanOrEqual(6);
+      distinctByDay.push(counts.size);
+    }
+    expect(distinctByDay[1]).toBeGreaterThanOrEqual(20);
+    expect(stats(sp).learned).toBeGreaterThan(15);
+  });
+
+  it('words waiting a day (learned) never hold up new words', () => {
+    const now = Date.now();
+    const progress: ReturnType<typeof freshState>['spanish']['progress'] = {};
+    BASE_DECK.slice(0, 30).forEach((c) => (progress[c.id] = { box: 3, due: now + 86_400_000, seen: 3, correct: 3, last: now }));
+    const sp = { ...freshState().spanish, progress, recent: Array(20).fill(true) };
+    expect(progress[pickCard(sp, now)!.id]).toBeUndefined();
+    expect(stats(sp, now)).toMatchObject({ learned: 30, learning: 0 });
+  });
+
+  it('a learning step can move up once half its wait has passed', () => {
+    const t = 50_000_000;
+    const id = BASE_DECK[2].id;
+    const sp = { ...freshState().spanish, progress: { [id]: { box: 2, due: t + 15 * 60_000, seen: 2, correct: 2, last: t } } };
+    expect(answer(sp, id, true, t + 3 * 60_000).progress[id].box).toBe(2); // too soon: extra practice
+    expect(answer(sp, id, true, t + 8 * 60_000).progress[id].box).toBe(3); // learned
+  });
+
+  it('says where the word stands after each answer', () => {
+    const t = 1_000_000;
+    const p = (box: number, due: number) => ({ box, due, seen: 1, correct: 1, last: t });
+    expect(wordProgress(undefined, p(1, t + 120_000), true, t)).toMatchObject({ tone: 'new', text: expect.stringContaining('2 more right answers') });
+    expect(wordProgress(p(1, t), p(2, t + 15 * 60_000), true, t)).toMatchObject({ tone: 'up', text: expect.stringContaining('1 more right answer to learn it') });
+    expect(wordProgress(p(2, t), p(3, t + 86_400_000), true, t)).toMatchObject({ tone: 'learned', text: 'Learned! Next review tomorrow.' });
+    expect(wordProgress(p(3, t), p(4, t + 3 * 86_400_000), true, t).text).toBe('Stronger. Next review in 3 days.');
+    expect(wordProgress(p(4, t), p(1, t + 120_000), false, t)).toMatchObject({ tone: 'reset', text: expect.stringContaining('Back to the start') });
   });
 
   it('counts cards per day and keeps a streak', () => {
