@@ -3,7 +3,7 @@
 // sentences, and the task moves between "what does it mean", fill-in-the-blank,
 // "what does the sentence mean" and "say it in Spanish". Every few cards a short
 // story (written by Claude, stored for offline) gives real reading practice.
-import { BASE_DECK } from '../data/spanish';
+import { BASE_DECK, SAME_USE } from '../data/spanish';
 import type { CardProgress, Context, SpanishCard, SpanishState, Story } from './types';
 import { addDays, isoDate, shuffle } from './util';
 
@@ -19,6 +19,8 @@ export const MAX_BOX = INTERVALS.length - 1;
 export const LEARNED_BOX = 3;
 /** Never more than this many words in the learning steps at once. */
 export const MAX_LEARNING = 12;
+/** New words come one at a time: at least this many other cards between two new ones (when there are other cards to show). */
+export const NEW_WORD_GAP = 2;
 /** Cards seen in the last few turns aren't picked again if anything else will do. */
 export const RECENT_SPREAD = 3;
 
@@ -88,9 +90,23 @@ export function stats(sp: SpanishState, now = Date.now()) {
 export function pickCard(sp: SpanishState, now = Date.now(), recent: string | string[] = [], practice = false): SpanishCard | null {
   const cards = allCards(sp);
   const byId = new Map(cards.map((c) => [c.id, c]));
-  const avoid = new Set((Array.isArray(recent) ? recent : [recent]).slice(-RECENT_SPREAD));
+  const shown = (Array.isArray(recent) ? recent : [recent]).filter(Boolean);
   const seen = Object.entries(sp.progress).filter(([id, p]) => p.box >= 1 && byId.has(id));
+  // With only a handful of words so far, a shorter gap, so a new word can be practised again soon.
+  const avoid = new Set(shown.slice(-Math.max(1, Math.min(RECENT_SPREAD, seen.length - 1))));
   const fresh = cards.filter((c) => !sp.progress[c.id]).sort((a, b) => a.level - b.level);
+  // One new word at a time: if one was just introduced (seen once, in the last couple of cards),
+  // show something else first, as long as there is something else to show.
+  const justIntroduced = shown.slice(-NEW_WORD_GAP).some((id) => sp.progress[id]?.seen === 1);
+  const somethingElse = seen.some(([id]) => !avoid.has(id));
+  const waitForNew = justIntroduced && somethingElse;
+  // Next new word: lowest level first, preferring a different topic from the cards just shown,
+  // so similar words (taxi, colectivo, camión) don't arrive back to back.
+  const nextFresh = () => {
+    const lvl = fresh[0].level;
+    const recentCats = new Set(shown.slice(-4).map((id) => byId.get(id)?.cat));
+    return fresh.find((c) => c.level === lvl && !recentCats.has(c.cat)) ?? fresh[0];
+  };
 
   const due = seen.filter(([, p]) => p.due <= now).sort((a, b) => a[1].due - b[1].due);
   const dueOk = due.filter(([id]) => !avoid.has(id));
@@ -99,7 +115,7 @@ export function pickCard(sp: SpanishState, now = Date.now(), recent: string | st
   const learning = seen.filter(([, p]) => p.box < LEARNED_BOX);
   const acc = recentAccuracy(sp);
   const cap = Math.min(MAX_LEARNING, learningCap(sp) + (practice && (acc === null || acc >= 0.65) ? 3 : 0));
-  if (fresh.length && learning.length < cap) return fresh[0];
+  if (fresh.length && learning.length < cap && !waitForNew) return nextFresh();
 
   // Only recently shown cards are due: show one anyway rather than nothing.
   if (due.length) return byId.get(due[0][0])!;
@@ -110,7 +126,7 @@ export function pickCard(sp: SpanishState, now = Date.now(), recent: string | st
   if (drill.length) return byId.get(drill[0][0])!;
   const anySeen = seen.filter(([id]) => !avoid.has(id)).sort(byLast);
   if (anySeen.length) return byId.get(anySeen[0][0])!;
-  return fresh[0] ?? cards.find((c) => !avoid.has(c.id)) ?? cards[0] ?? null;
+  return (fresh.length ? nextFresh() : null) ?? cards.find((c) => !avoid.has(c.id)) ?? cards[0] ?? null;
 }
 
 /** New words start with meaning; later reviews rotate through harder, more varied tasks. */
@@ -151,6 +167,21 @@ export function contextsFor(card: SpanishCard, sp: SpanishState): Context[] {
   return out;
 }
 
+const meaningParts = (en: string) =>
+  en
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .split(/,|\/|;|\bor\b/)
+    .map((p) => p.replace(/[¿?¡!.]/g, '').replace(/^(the|a|an|to)\s+/, '').trim())
+    .filter(Boolean);
+/** "excuse me" and "excuse me (passing)", "the ticket" and "the entrance, the ticket". */
+const meaningsOverlap = (a: string, b: string) => meaningParts(a).some((x) => meaningParts(b).includes(x));
+const USE_GROUP = new Map(SAME_USE.flatMap((g, i) => g.map((w) => [w.toLowerCase(), i] as const)));
+const sameUse = (a: string, b: string) => {
+  const g = USE_GROUP.get(a.toLowerCase());
+  return g !== undefined && g === USE_GROUP.get(b.toLowerCase());
+};
+
 /**
  * Wrong answers. Never the right answer itself (a borrowed sentence can belong to another
  * card), never a card that means the same thing (el cuarto / la habitación), never twice.
@@ -158,7 +189,7 @@ export function contextsFor(card: SpanishCard, sp: SpanishState): Context[] {
 function distractors(card: SpanishCard, pool: SpanishCard[], get: (c: SpanishCard) => string, n: number, rand: () => number, correct: string): string[] {
   const norm = (x: string) => x.toLowerCase().replace(/[¿?¡!.,]/g, '').trim();
   const right = norm(correct);
-  const sameMeaning = (c: SpanishCard) => norm(c.en) === norm(card.en);
+  const sameMeaning = (c: SpanishCard) => norm(c.en) === norm(card.en) || meaningsOverlap(c.en, card.en) || sameUse(c.word, card.word);
   const others = pool.filter((c) => c.id !== card.id && !sameMeaning(c));
   const sameCat = shuffle(others.filter((c) => c.cat === card.cat), rand);
   const rest = shuffle(others.filter((c) => c.cat !== card.cat), rand);

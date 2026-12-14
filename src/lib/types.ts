@@ -102,6 +102,8 @@ export interface ExerciseLog {
   exerciseId: string;
   /** Set when the exercise was swapped for "cable machine taken", so it can be swapped back. */
   originalExerciseId?: string;
+  /** What the plan had here before the first swap (any kind), so it can always be picked again with its own targets. */
+  planned?: { exerciseId: string; holdSeconds?: number; note?: string; targets: { weight: number; reps: number }[] };
   blockIndex: number;
   holdSeconds?: number;
   note?: string;

@@ -64,9 +64,15 @@ export function alternatives(exId: string, settings: Settings, exclude: string[]
     hinge: ['hinge']
   };
   const order = related[ex.pattern] ?? [ex.pattern];
+  // Both ways: if a row is offered for a pulldown, a pulldown is offered for a row, so a swap can always be undone.
+  const rank = (e: Exercise) => {
+    const i = order.indexOf(e.pattern);
+    if (i >= 0) return i;
+    return (related[e.pattern] ?? [e.pattern]).includes(ex.pattern) ? order.length : -1;
+  };
   const sameStation = (e: Exercise) => (station(e) === station(ex) ? 0 : 1);
-  return EXERCISES.filter((e) => e.id !== exId && !exclude.includes(e.id) && plannable(e, settings) && order.includes(e.pattern)).sort(
-    (a, b) => order.indexOf(a.pattern) - order.indexOf(b.pattern) || sameStation(a) - sameStation(b)
+  return EXERCISES.filter((e) => e.id !== exId && !exclude.includes(e.id) && plannable(e, settings) && rank(e) >= 0).sort(
+    (a, b) => rank(a) - rank(b) || sameStation(a) - sameStation(b)
   );
 }
 
@@ -624,6 +630,32 @@ export function nextSet(session: Session): { ex: number; set: number } | null {
  * "Cable machine taken": swap every cable exercise that hasn't been started for a
  * non-cable stand-in (or, with on=false, swap back to the originals).
  */
+/**
+ * Put a different exercise in this slot of the workout. The first swap remembers what the
+ * plan had, and picking that exercise again brings back the plan's own targets and note.
+ */
+export function swapLog(log: ExerciseLog, toId: string, settings: Settings, history: Session[], calibrating: boolean, light: boolean) {
+  const ex = EXERCISE_BY_ID[toId];
+  if (!ex || toId === log.exerciseId) return;
+  if (!log.planned) log.planned = { exerciseId: log.exerciseId, holdSeconds: log.holdSeconds, note: log.note, targets: log.sets.map((x) => ({ ...x.target })) };
+  const planned = log.planned;
+  log.exerciseId = toId;
+  if (toId === planned.exerciseId) {
+    log.holdSeconds = planned.holdSeconds;
+    log.note = planned.note;
+    log.sets = log.sets.map((x, i) => {
+      const t = planned.targets[Math.min(i, planned.targets.length - 1)];
+      return { target: { ...t }, weight: t.weight, reps: t.reps, done: false, extra: x.extra };
+    });
+    log.planned = undefined;
+    return;
+  }
+  const t = nextTarget(ex, history, settings, calibrating, light);
+  log.holdSeconds = ex.holdSeconds;
+  log.note = undefined;
+  log.sets = log.sets.map((x) => ({ target: { weight: t.weight, reps: t.reps }, weight: t.weight, reps: t.reps, done: false, extra: x.extra }));
+}
+
 export function cableSwap(session: Session, settings: Settings, history: Session[], calibrating: boolean, on: boolean) {
   const next: Session = structuredClone(session);
   const changes: [string, string][] = [];
@@ -639,13 +671,8 @@ export function cableSwap(session: Session, settings: Settings, history: Session
       log.originalExerciseId = undefined;
     }
     if (!to) return;
-    const ex = EXERCISE_BY_ID[to];
-    const t = nextTarget(ex, history, settings, calibrating, session.intensity === 'light');
     changes.push([log.exerciseId, to]);
-    log.exerciseId = to;
-    log.holdSeconds = ex.holdSeconds;
-    log.note = undefined;
-    log.sets = log.sets.map((x) => ({ target: { weight: t.weight, reps: t.reps }, weight: t.weight, reps: t.reps, done: false, extra: x.extra }));
+    swapLog(log, to, settings, history, calibrating, session.intensity === 'light');
   });
   next.cableBusy = on;
   return { session: next, changes };

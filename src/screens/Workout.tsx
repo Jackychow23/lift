@@ -9,7 +9,7 @@ import Sheet from '../components/Sheet';
 import { EXERCISE_BY_ID } from '../data/exercises';
 import { keepScreenOn, primeAudio, rearmOnVisible } from '../lib/device';
 import { useNow } from '../lib/hooks';
-import { alternatives, blockExercises, cableSwap, finished, isCalibrating, lastLogFor, nextSet, nextTarget, remainingSeconds, setCounts, station } from '../lib/planner';
+import { alternatives, blockExercises, cableSwap, finished, isCalibrating, lastLogFor, nextSet, remainingSeconds, setCounts, station, swapLog } from '../lib/planner';
 import { GROUP_LABEL, describeBlocks, restText } from '../components/blocks';
 import { useStore } from '../lib/store';
 import type { Session } from '../lib/types';
@@ -93,14 +93,11 @@ export default function Workout({ nav }: { nav: Nav }) {
     });
 
   const swap = (ei: number, newId: string) => {
-    const ex = EXERCISE_BY_ID[newId];
-    const t = nextTarget(ex, history, state.settings, isCalibrating(state), session.intensity === 'light');
     edit((s) => {
       const log = s.exercises[ei];
-      log.exerciseId = newId;
-      log.holdSeconds = ex.holdSeconds;
-      log.note = undefined;
-      log.sets = log.sets.map(() => ({ target: { weight: t.weight, reps: t.reps }, weight: t.weight, reps: t.reps, done: false }));
+      // Picking the cable exercise back by hand also ends its "cable taken" swap.
+      if (log.originalExerciseId === newId) log.originalExerciseId = undefined;
+      swapLog(log, newId, state.settings, history, isCalibrating(state), session.intensity === 'light');
     });
     setSwapFor(null);
   };
@@ -336,9 +333,22 @@ export default function Workout({ nav }: { nav: Nav }) {
         <Sheet title="Swap exercise" onClose={() => setSwapFor(null)}>
           <p className="small" style={{ margin: 0 }}>Station busy or something feels off? Pick a stand-in that works the same muscles.</p>
           {(() => {
-            const alts = alternatives(session.exercises[swapFor].exerciseId, state.settings, session.exercises.map((e) => e.exerciseId));
+            const log = session.exercises[swapFor];
+            // What the plan had here always comes first, so a swap can be undone.
+            const plannedId = log.planned?.exerciseId;
+            const planned = plannedId && plannedId !== log.exerciseId ? EXERCISE_BY_ID[plannedId] : undefined;
+            const alts = alternatives(log.exerciseId, state.settings, [...session.exercises.map((e) => e.exerciseId), ...(planned ? [planned.id] : [])]);
             const groups = (['cable', 'machine', 'dumbbells', 'anywhere'] as const).map((st) => ({ st, list: alts.filter((a) => station(a) === st) })).filter((g) => g.list.length);
-            return groups.map((g) => (
+            const back = planned && (
+              <div key="planned" className="stack">
+                <span className="label">Planned for today</span>
+                <button type="button" className="sheet-item" onClick={() => swap(swapFor, planned.id)}>
+                  <span style={{ fontWeight: 600 }}>{planned.name}</span>
+                  <span className="small">Back to the plan, with its own weights and reps</span>
+                </button>
+              </div>
+            );
+            return [back, ...groups.map((g) => (
               <div key={g.st} className="stack">
                 <span className="label">{GROUP_LABEL[g.st]}</span>
                 {g.list.map((alt) => (
@@ -348,7 +358,7 @@ export default function Workout({ nav }: { nav: Nav }) {
                   </button>
                 ))}
               </div>
-            ));
+            ))];
           })()}
         </Sheet>
       )}

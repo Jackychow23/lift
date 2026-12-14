@@ -14,6 +14,8 @@ import {
   remainingSeconds,
   availableWeights,
   cableSwap,
+  plannable,
+  swapLog,
   nextSet,
   nextTarget,
   roundToAvailable,
@@ -180,6 +182,29 @@ describe('built-in planner', () => {
     expect(alternatives('db_bench_press', s.settings).map((e) => e.id)).not.toContain('push_up');
     s.settings.allowFloor = true;
     expect(alternatives('db_bench_press', s.settings).map((e) => e.id)).toContain('push_up');
+  });
+
+  it('whatever you swap to, the exercise you came from is offered back', () => {
+    const s = freshState();
+    for (const ex of EXERCISES.filter((e) => plannable(e, s.settings))) {
+      for (const alt of alternatives(ex.id, s.settings)) {
+        expect(alternatives(alt.id, s.settings).map((e) => e.id)).toContain(ex.id);
+      }
+    }
+  });
+
+  it('swapping back to the planned exercise brings back its own targets', () => {
+    const s = freshState();
+    const sess = startSession(buildBuiltinPlan(s, 'B'));
+    const log = sess.exercises.find((e) => e.exerciseId === 'lat_pulldown')!;
+    log.sets.forEach((x) => (x.target = { weight: 85, reps: 8 }));
+    swapLog(log, 'seated_cable_row', s.settings, [], true, false);
+    swapLog(log, 'one_arm_db_row', s.settings, [], true, false);
+    expect(log.planned?.exerciseId).toBe('lat_pulldown');
+    swapLog(log, 'lat_pulldown', s.settings, [], true, false);
+    expect(log.exerciseId).toBe('lat_pulldown');
+    expect(log.sets.map((x) => x.target)).toEqual(log.sets.map(() => ({ weight: 85, reps: 8 })));
+    expect(log.planned).toBeUndefined();
   });
 });
 
@@ -516,18 +541,46 @@ describe('Spanish cards', () => {
     let recent: string[] = [];
     for (let day = 0; day < 3; day++) {
       const counts = new Map<string, number>();
+      let prevNew = false;
       for (let k = 0; k < 60; k++) {
         const t = start + day * 86_400_000 + k * 15_000;
         const q = nextQuestion(sp, t, recent, () => 0.3, true)!;
+        // New words one at a time: never two in a row once there's anything else to show.
+        const isNew = !sp.progress[q.card.id];
+        if (day > 0 || k > 1) expect(isNew && prevNew).toBe(false);
+        prevNew = isNew;
         recent = [...recent, q.card.id].slice(-5);
         counts.set(q.card.id, (counts.get(q.card.id) ?? 0) + 1);
         sp = answer(sp, q.card.id, k % 10 !== 9, t); // 90% right
       }
-      expect(Math.max(...counts.values())).toBeLessThanOrEqual(6);
+      expect(Math.max(...counts.values())).toBeLessThanOrEqual(8);
       distinctByDay.push(counts.size);
     }
     expect(distinctByDay[1]).toBeGreaterThanOrEqual(20);
     expect(stats(sp).learned).toBeGreaterThan(15);
+  });
+
+  it('never offers a word that also fits as a wrong answer (con permiso / perdón / disculpe)', () => {
+    const sp = freshState().spanish;
+    const find = (w: string) => BASE_DECK.find((c) => c.word === w)!;
+    for (const [w, others] of [
+      ['con permiso', ['disculpe', 'perdón', '¿mande?']],
+      ['el boleto', ['la entrada']],
+      ['está bien', ['bien', 'claro']]
+    ] as const) {
+      const card = find(w);
+      for (const mode of ['word', 'cloze', 'reverse'] as const)
+        for (let r = 0; r < 20; r++) {
+          const q = buildQuestion(card, mode, BASE_DECK, () => (r + 0.5) / 20, contextsFor(card, sp)[0]);
+          const wrong = q.options.filter((_, i) => i !== q.answerIndex).map((o) => o.toLowerCase());
+          for (const o of others) {
+            const other = find(o);
+            expect(wrong).not.toContain(other.en.toLowerCase());
+            expect(wrong).not.toContain(other.word.toLowerCase());
+            expect(wrong).not.toContain(stripArticle(other.word).toLowerCase());
+          }
+        }
+    }
   });
 
   it('words waiting a day (learned) never hold up new words', () => {

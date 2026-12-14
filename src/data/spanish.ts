@@ -180,6 +180,20 @@ const slug = (w: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
+/**
+ * Words that can stand in for each other in everyday use, so they're never wrong answers for
+ * each other: "Perdón, voy a pasar" works as well as "Con permiso, voy a pasar".
+ */
+export const SAME_USE: string[][] = [
+  ['con permiso', 'disculpe', 'perdón', '¿mande?'],
+  ['¿cuánto cuesta?', '¿cuánto le debo?', 'me cobra'],
+  ['el boleto', 'la entrada'],
+  ['bien', 'está bien', 'claro'],
+  ['ahora', 'ahorita'],
+  ['el cuarto', 'la habitación'],
+  ['quiero', 'me da']
+];
+
 export const BASE_DECK: SpanishCard[] = ROWS.map(([word, en, es, sentenceEn, level, cat, hook]) => ({
   id: `w-${slug(word)}`,
   word,
