@@ -5,7 +5,7 @@ import { testGithub, unsent } from '../lib/notes';
 import { canSpeak, speak, useSpanishVoice } from '../lib/speech';
 import { DEFAULT_ABOUT_ME, DEFAULT_SPANISH_FOCUS, freshState } from '../lib/defaults';
 import { useOnline } from '../lib/hooks';
-import { stats } from '../lib/srs';
+import { setSkipped, skippedCards, stats } from '../lib/srs';
 import { exportJson, importJson } from '../lib/storage';
 import { fitToTime } from '../lib/planner';
 import { useStore } from '../lib/store';
@@ -265,6 +265,27 @@ export default function SettingsScreen() {
             style={{ maxWidth: 120 }}
           />
         </label>
+        {(() => {
+          const skipped = skippedCards(state.spanish);
+          if (!skipped.length) return null;
+          return (
+            <details>
+              <summary className="small" style={{ cursor: 'pointer' }}>Skipped words ({skipped.length})</summary>
+              <div className="list" style={{ background: 'var(--bg)', marginTop: 8 }}>
+                {skipped.map((c) => (
+                  <div key={c.id} className="list-row" style={{ cursor: 'default' }}>
+                    <span className="grow">
+                      <span lang="es" style={{ fontWeight: 600 }}>{c.word}</span> <span className="small">{c.en}</span>
+                    </span>
+                    <button type="button" className="btn ghost" onClick={() => update((cur) => ({ ...cur, spanish: setSkipped(cur.spanish, c.id, false) }))}>
+                      Bring back
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          );
+        })()}
         <div className="between" style={{ gap: 10 }}>
           <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>
             {!canSpeak()

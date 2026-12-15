@@ -74,6 +74,7 @@ a { color: var(--accent); }
 .btn.link { background: none; border: none; color: var(--accent); padding: 0 4px; }
 .btn.outline-accent { background: none; border-color: var(--accent); color: var(--accent); }
 .btn.danger { background: none; border-color: var(--bad); color: var(--bad-ink); }
+.btn.armed { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-soft-ink); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .icon-btn { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: none; background: none; color: var(--text); border-radius: 10px; }
 

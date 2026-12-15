@@ -38,6 +38,7 @@ export default function Spanish() {
         </div>
         <span className="small">
           <span style={{ color: 'var(--good-ink)' }}>{st.learned} learned</span> · <span style={{ color: 'var(--info)' }}>{st.learning} learning</span> · {st.unseen} new
+          {st.skipped > 0 ? ` · ${st.skipped} skipped` : ''}
         </span>
       </section>
 

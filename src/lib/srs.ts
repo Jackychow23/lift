@@ -46,6 +46,10 @@ export interface Question {
 }
 
 export const allCards = (sp: SpanishState): SpanishCard[] => [...BASE_DECK, ...sp.extraCards];
+/** Cards that can still come up (everything but skipped ones). */
+export const activeCards = (sp: SpanishState): SpanishCard[] => allCards(sp).filter((c) => !sp.progress[c.id]?.skipped);
+/** "Confident" sends a word to this box: learned, next check in a week. */
+export const CONFIDENT_BOX = 5;
 
 export function recentAccuracy(sp: SpanishState): number | null {
   const r = sp.recent.slice(-20);
@@ -64,16 +68,18 @@ export function learningCap(sp: SpanishState): number {
 
 export function stats(sp: SpanishState, now = Date.now()) {
   const ids = new Set(allCards(sp).map((c) => c.id));
-  const entries = Object.entries(sp.progress).filter(([id]) => ids.has(id)).map(([, p]) => p);
+  const all = Object.entries(sp.progress).filter(([id]) => ids.has(id)).map(([, p]) => p);
+  const skipped = all.filter((p) => p.skipped).length;
+  const entries = all.filter((p) => !p.skipped);
   const learning = entries.filter((p) => p.box >= 1 && p.box < LEARNED_BOX).length;
   const learned = entries.filter((p) => p.box >= LEARNED_BOX).length;
   const due = entries.filter((p) => p.box >= 1 && p.due <= now).length;
   const mastered = entries.filter((p) => p.box >= 5).length;
   const seen = entries.filter((p) => p.box >= 1).length;
-  const total = allCards(sp).length;
+  const total = activeCards(sp).length;
   const unseen = allCards(sp).filter((c) => !sp.progress[c.id]).length;
   const storiesWaiting = sp.stories.filter((s) => !s.seenAt).length;
-  return { learning, learned, due, mastered, seen, unseen, total, storiesWaiting, level: 1 + Math.floor(mastered / 25) };
+  return { learning, learned, due, mastered, seen, unseen, total, skipped, storiesWaiting, level: 1 + Math.floor(mastered / 25) };
 }
 
 /**
@@ -88,7 +94,7 @@ export function stats(sp: SpanishState, now = Date.now()) {
  * `recent` is the ids shown most recently (newest last).
  */
 export function pickCard(sp: SpanishState, now = Date.now(), recent: string | string[] = [], practice = false): SpanishCard | null {
-  const cards = allCards(sp);
+  const cards = activeCards(sp);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const shown = (Array.isArray(recent) ? recent : [recent]).filter(Boolean);
   const seen = Object.entries(sp.progress).filter(([id, p]) => p.box >= 1 && byId.has(id));
@@ -338,6 +344,24 @@ export function answer(sp: SpanishState, cardId: string, correct: boolean, now =
     daily: countDay(sp, now)
   };
 }
+
+// ───────── Confident / Skip ─────────
+
+/** "I'm pretty sure I know this one": counts as learned, and it's checked again in about a week. */
+export function markConfident(sp: SpanishState, cardId: string, now = Date.now()): SpanishState {
+  const prev = sp.progress[cardId] ?? { box: 0, due: now, seen: 0, correct: 0, last: now };
+  const box = Math.min(MAX_BOX, Math.max(CONFIDENT_BOX, prev.box));
+  return { ...sp, progress: { ...sp.progress, [cardId]: { ...prev, box, due: now + INTERVALS[box], skipped: undefined } } };
+}
+
+/** "Skip": already known or not wanted. Never shown again; `false` brings it back where it was. */
+export function setSkipped(sp: SpanishState, cardId: string, skipped = true, now = Date.now()): SpanishState {
+  const prev = sp.progress[cardId] ?? { box: 0, due: now, seen: 0, correct: 0, last: 0 };
+  const next = { ...prev, skipped: skipped || undefined, due: skipped ? prev.due : Math.min(prev.due, now) };
+  return { ...sp, progress: { ...sp.progress, [cardId]: next } };
+}
+
+export const skippedCards = (sp: SpanishState): SpanishCard[] => allCards(sp).filter((c) => sp.progress[c.id]?.skipped);
 
 // ───────── how a word is doing, in words ─────────
 

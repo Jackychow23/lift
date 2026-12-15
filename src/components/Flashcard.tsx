@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { answer, LEARNED_BOX, markStory, MAX_BOX, nextQuestion, nextStory, stats, wordProgress, type Question, type WordProgress } from '../lib/srs';
+import { useEffect, useState } from 'react';
+import { answer, LEARNED_BOX, markConfident, markStory, MAX_BOX, nextQuestion, nextStory, setSkipped, stats, wordProgress, type Question, type WordProgress } from '../lib/srs';
 import { useStore } from '../lib/store';
 import SpeakButton from './SpeakButton';
 import type { SpanishState, Story } from '../lib/types';
@@ -30,12 +30,18 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
   if (!item) return null;
   const answered = picked !== null;
 
-  const next = () => {
+  const next = (sp: SpanishState = state.spanish) => {
     setPicked(null);
     setHinted(false);
     setShowEn(false);
     setProg(null);
-    setItem(pickItem(state.spanish, practice));
+    setItem(pickItem(sp, practice));
+  };
+
+  /** Confident / Skip on the card just answered, then straight on to the next card. */
+  const settle = (how: (sp: SpanishState) => SpanishState) => {
+    update((cur) => ({ ...cur, spanish: how(cur.spanish) }));
+    next(how(state.spanish));
   };
 
   const header = (label: string) => (
@@ -61,7 +67,7 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
   );
 
   const nextBtn = (
-    <button type="button" className="btn" style={{ alignSelf: 'flex-start', borderColor: 'var(--info)', color: 'var(--info)', background: 'none' }} onClick={next}>
+    <button type="button" className="btn" style={{ alignSelf: 'flex-start', borderColor: 'var(--info)', color: 'var(--info)', background: 'none' }} onClick={() => next()}>
       Next card
     </button>
   );
@@ -143,9 +149,43 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
             {q.promptLang !== 'es' && <SpeakButton text={q.context.es} label="Sentence" />}
           </div>
           {nextBtn}
+          <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <ConfirmButton
+              key={`c-${q.card.id}`}
+              label="Confident"
+              confirmLabel="Tap again: check it in a week"
+              onConfirm={() => settle((sp) => markConfident(sp, q.card.id))}
+            />
+            <ConfirmButton
+              key={`s-${q.card.id}`}
+              label="Skip"
+              confirmLabel="Tap again: never show it"
+              onConfirm={() => settle((sp) => setSkipped(sp, q.card.id))}
+            />
+          </div>
         </div>
       )}
     </section>
+  );
+}
+
+/** Two taps to act: the first one arms it (and says what will happen), the second does it. Disarms after 4 s. */
+function ConfirmButton({ label, confirmLabel, onConfirm }: { label: string; confirmLabel: string; onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      type="button"
+      className={armed ? 'btn armed' : 'btn ghost'}
+      aria-live="polite"
+      onClick={() => (armed ? onConfirm() : setArmed(true))}
+    >
+      {armed ? confirmLabel : label}
+    </button>
   );
 }
 

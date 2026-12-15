@@ -224,6 +224,8 @@ export interface CardProgress {
   seen: number;
   correct: number;
   last: number;
+  /** "Skip": known already or not wanted. Never shown again until brought back in Settings. */
+  skipped?: boolean;
 }
 
 export interface SpanishState {

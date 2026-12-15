@@ -25,7 +25,7 @@ import {
   station,
   weekInfo
 } from './planner';
-import { answer, buildQuestion, cleanStories, contextsFor, findHighlight, maskAnswer, nextQuestion, pickCard, stats, streak, stripArticle, todayCount, wordProgress } from './srs';
+import { answer, buildQuestion, cleanStories, contextsFor, findHighlight, markConfident, maskAnswer, nextQuestion, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -581,6 +581,33 @@ describe('Spanish cards', () => {
           }
         }
     }
+  });
+
+  it('"Confident" counts a word as learned and checks it again in about a week', () => {
+    const now = 1_700_000_000_000;
+    const id = BASE_DECK.find((c) => c.word === 'la playa')!.id;
+    let sp = answer(freshState().spanish, id, true, now);
+    sp = markConfident(sp, id, now);
+    expect(sp.progress[id].box).toBe(5);
+    expect(sp.progress[id].due).toBe(now + 7 * 86_400_000);
+    expect(stats(sp, now)).toMatchObject({ learned: 1, learning: 0 });
+    // Not before it's due…
+    for (let k = 0; k < 30; k++) expect(pickCard(sp, now + k * 60_000)?.id).not.toBe(id);
+    // …then it's tested like any other word.
+    expect(pickCard(sp, now + 8 * 86_400_000)?.id).toBe(id);
+  });
+
+  it('"Skip" never shows a word again, until it\'s brought back in Settings', () => {
+    const now = 1_700_000_000_000;
+    const id = BASE_DECK.find((c) => c.word === 'gracias')!.id;
+    let sp = answer(freshState().spanish, id, false, now); // due again in 2 minutes
+    sp = setSkipped(sp, id);
+    expect(skippedCards(sp).map((c) => c.id)).toEqual([id]);
+    expect(stats(sp, now)).toMatchObject({ skipped: 1, learning: 0, total: BASE_DECK.length - 1 });
+    for (let k = 0; k < 200; k++) expect(pickCard(sp, now + k * 600_000, [], true)?.id).not.toBe(id);
+    sp = setSkipped(sp, id, false, now + 3600_000);
+    expect(skippedCards(sp)).toEqual([]);
+    expect(pickCard(sp, now + 3600_000)?.id).toBe(id);
   });
 
   it('words waiting a day (learned) never hold up new words', () => {
