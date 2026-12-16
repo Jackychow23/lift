@@ -7,6 +7,9 @@ import { loadState, requestPersistence, saveState } from './storage';
 import type { AppState, Note, Plan } from './types';
 import { uid } from './util';
 
+/** Whether a workout is in progress (read by the update check, which must not reload mid-workout). */
+export let workoutRunning = false;
+
 interface Store {
   state: AppState;
   update: (fn: (s: AppState) => AppState) => void;
@@ -52,6 +55,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const commit = useCallback((next: AppState) => {
     ref.current = next;
+    workoutRunning = !!next.active;
     setState(next);
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => void saveState(next), 250);

@@ -400,6 +400,9 @@ export default function SettingsScreen() {
             <button type="button" className="btn" onClick={() => setConfirmReset(false)}>Cancel</button>
           </div>
         )}
+        <p className="small" style={{ margin: 0 }}>
+          App version: {new Date(__BUILD_TIME__).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ({__BUILD_SHA__})
+        </p>
       </section>
 
       <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>

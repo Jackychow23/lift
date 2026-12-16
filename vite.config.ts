@@ -6,6 +6,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 // Set BASE_PATH when building for a sub-folder; defaults to the site root.
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
+  // Shown in Settings so you can tell which version the phone is running.
+  define: {
+    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __BUILD_SHA__: JSON.stringify((process.env.GITHUB_SHA ?? 'local').slice(0, 7))
+  },
   plugins: [
     react(),
     VitePWA({
