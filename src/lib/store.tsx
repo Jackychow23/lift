@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { requestCards, requestContexts, requestPlan, requestStories } from './claude';
-import { buildBuiltinPlan, estimateSeconds, fitToTime, planMatches, scheduleTarget, startSession, toStraightSets } from './planner';
-import { allCards, contextsFor, stats } from './srs';
+import { requestCards, requestContexts, requestLookalikes, requestPlan, requestStories } from './claude';
+import { budgetSeconds, buildBuiltinPlan, estimateSeconds, fillToTime, fitToTime, planMatches, scheduleTarget, startSession, toStraightSets } from './planner';
+import { activeCards, freshContexts, needSentences, stats } from './srs';
 import { NoteSetupError, sendNote, unsent } from './notes';
 import { loadState, requestPersistence, saveState } from './storage';
 import type { AppState, Note, Plan } from './types';
@@ -49,6 +49,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [coachBusy, setCoachBusy] = useState(false);
   const lastAuto = useRef(0);
   const lastCards = useRef(0);
+  const lastSentences = useRef(0);
   const notesBusy = useRef(false);
   /** token+repo that last failed setup: don't keep retrying it until it changes. */
   const badNoteSetup = useRef<string | null>(null);
@@ -68,35 +69,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [commit]
   );
 
-  // Keep the Spanish side stocked while online: new words, more example sentences, mini-stories.
+  // Keep the Spanish side stocked while online: new words, more example sentences, look-alikes, mini-stories.
   const topUpSpanish = useCallback(async () => {
     const s = ref.current;
     if (!s || !s.settings.apiKey || !navigator.onLine) return;
+    const now = Date.now();
+    // Called after every answer: cheap way out first.
+    if (now - lastCards.current < 10 * 60_000 && now - lastSentences.current < 3 * 60_000) return;
     const st = stats(s.spanish);
-    // Every few hours normally; sooner when a practice session is running out of new words or stories.
-    const low = st.unseen < 6 || (st.storiesWaiting === 0 && st.seen >= 5);
-    if (Date.now() - lastCards.current < (low ? 10 * 60_000 : 3 * 3600_000)) return;
-    lastCards.current = Date.now();
+    const cards = activeCards(s.spanish);
+    const met = cards.filter((c) => (s.spanish.progress[c.id]?.box ?? 0) >= 1);
+    const upcoming = cards.filter((c) => !s.spanish.progress[c.id]).sort((a, b) => a.level - b.level).slice(0, 8);
+    // Words down to their last unused sentence (no sentence is ever repeated), and words with no look-alikes yet.
+    const thin = needSentences(s.spanish, 25);
+    const dry = thin.some((c) => s.spanish.progress[c.id] && freshContexts(c, s.spanish).length === 0);
+    const noAlikes = [...met, ...upcoming].filter((c) => !s.spanish.lookalikes?.[c.id]).slice(0, 25);
     const jobs: Promise<void>[] = [];
-    if (st.unseen < 12)
-      jobs.push(
-        requestCards(s).then((cards) => {
-          if (cards.length) update((cur) => ({ ...cur, spanish: { ...cur.spanish, extraCards: [...cur.spanish.extraCards, ...cards] } }));
-        })
-      );
-    if (st.storiesWaiting < 3 && st.seen >= 5)
-      jobs.push(
-        requestStories(s).then((stories) => {
-          if (stories.length) update((cur) => ({ ...cur, spanish: { ...cur.spanish, stories: [...cur.spanish.stories, ...stories].slice(-40) } }));
-        })
-      );
-    const thin = allCards(s.spanish)
-      .filter((c) => (s.spanish.progress[c.id]?.box ?? 0) >= 1 && contextsFor(c, s.spanish).length < 3)
-      .slice(0, 15);
-    if (thin.length)
+    // Sentences: every 10 min while words are running low, every 3 min once one has run out.
+    if (thin.length && now - lastSentences.current >= (dry ? 3 * 60_000 : 10 * 60_000)) {
+      lastSentences.current = now;
       jobs.push(
         requestContexts(s, thin).then((contexts) => update((cur) => ({ ...cur, spanish: { ...cur.spanish, contexts: { ...cur.spanish.contexts, ...contexts } } })))
       );
+    }
+    // The rest: every few hours normally; sooner when running out of new words, stories or look-alikes.
+    const low = st.unseen < 6 || (st.storiesWaiting === 0 && st.seen >= 5) || noAlikes.length >= 6;
+    if (now - lastCards.current >= (low ? 10 * 60_000 : 3 * 3600_000)) {
+      lastCards.current = now;
+      if (st.unseen < 12)
+        jobs.push(
+          requestCards(s).then((cards) => {
+            if (cards.length) update((cur) => ({ ...cur, spanish: { ...cur.spanish, extraCards: [...cur.spanish.extraCards, ...cards] } }));
+          })
+        );
+      if (st.storiesWaiting < 3 && st.seen >= 5)
+        jobs.push(
+          requestStories(s).then((stories) => {
+            if (stories.length) update((cur) => ({ ...cur, spanish: { ...cur.spanish, stories: [...cur.spanish.stories, ...stories].slice(-40) } }));
+          })
+        );
+      if (noAlikes.length)
+        jobs.push(
+          requestLookalikes(s, noAlikes).then((lookalikes) => update((cur) => ({ ...cur, spanish: { ...cur.spanish, lookalikes: { ...cur.spanish.lookalikes, ...lookalikes } } })))
+        );
+    }
     await Promise.allSettled(jobs);
   }, [update]);
 
@@ -210,9 +226,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // then ask Claude for a fresh plan written the new way.
       const fixed = ready.plan && !ready.active ? toStraightSets(ready.plan) : { plan: ready.plan, changed: false };
       if (fixed.changed) ready = { ...ready, plan: fixed.plan };
-      // Make sure a saved plan fits the time limit.
-      if (ready.plan && !ready.active && estimateSeconds(ready.plan.blocks) > ready.settings.sessionMinutes * 60)
-        ready = { ...ready, plan: { ...ready.plan, blocks: fitToTime(ready.plan.blocks, ready.settings.sessionMinutes * 60) } };
+      // Make sure a saved plan fits the time limit, and uses spare time (longer main-lift rests).
+      if (ready.plan && !ready.active) {
+        const budget = budgetSeconds(ready);
+        const est = estimateSeconds(ready.plan.blocks);
+        if (est > budget) ready = { ...ready, plan: { ...ready.plan, blocks: fitToTime(ready.plan.blocks, budget) } };
+        else if (est < budget - 120) ready = { ...ready, plan: { ...ready.plan, blocks: fillToTime(ready.plan.blocks, budget) } };
+      }
       commit(ready);
       const moved = ensureSchedule();
       lastAuto.current = Date.now();

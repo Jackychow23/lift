@@ -1,8 +1,8 @@
 // Talks to the Claude API straight from the phone. The key stays on the phone.
 import { EXERCISES, EXERCISE_BY_ID } from '../data/exercises';
 import { CALIBRATION_SESSIONS } from './defaults';
-import { finished, isCalibrating, plannable, regularCount, sanitizePlan, scheduleTarget, weekInfo, weekSlots, type RawPlan, type ScheduleTarget } from './planner';
-import { allCards, cleanContexts, cleanNewCards, cleanStories, recentAccuracy, stats } from './srs';
+import { budgetSeconds, finished, isCalibrating, paceFactor, plannable, regularCount, sanitizePlan, scheduleTarget, weekInfo, weekSlots, type RawPlan, type ScheduleTarget } from './planner';
+import { allCards, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, recentAccuracy, stats, usedFor } from './srs';
 import type { AppState, Assessment, Context, Plan, Settings, SpanishCard, Story } from './types';
 import { DAY_NAMES, daysBetween } from './util';
 
@@ -123,9 +123,9 @@ How the app works:
 
 Rules for every plan:
 - One exercise at a time: straight sets, no supersets or pairs. List exercises in the order he does them.
-- TIME LIMIT: the whole workout must fit in his time limit (given below), counting everything: about 45 s to set up each exercise, about 75 s of his own warm-up sets before each main lift, each working set (about 40 s; one-arm exercises about 80 s since both sides are done), and the rests between sets. That's usually 4–5 exercises and 10–12 working sets for 30 minutes. He trains upper body 4–5 days a week, so each session doesn't need to do everything. The app trims plans that run over, cutting accessories first.
-- Rest (rest_seconds per exercise): 120–180 s for main presses and pulls, 60–90 s for accessories, 30–45 s for posture work.
-- ORDER BY EQUIPMENT: all dumbbell/bench exercises first, then the pulldown/row machine (lat pulldown, seated row), then the cable machine. Never send him back to an earlier station. Bodyweight moves like chin tucks go at the end. His gym has a single cable machine, often busy; the pulldown/row machine is a separate machine.
+- TIME LIMIT: the gym part of the workout must fit the gym-time budget (given below, already adjusted to how fast his workouts really go), counting: about 45 s to set up each exercise, about 75 s of his own warm-up sets before each main lift, each working set (about 40 s; one-arm exercises about 80 s since both sides are done), and the rests between sets. Chin tucks don't count: he does one set walking to the gym and one walking home. Use the whole budget: if there's room, give main lifts 180 s rest (longer rests help strength), then add one more accessory for something the day doesn't cover (arms, side delts, rear delts). He trains upper body 4–5 days a week, so each session doesn't need to do everything. The app trims plans that run over (cutting accessories first) and lengthens main-lift rests when there's time left.
+- Rest (rest_seconds per exercise): 150–180 s for main presses and pulls, 60–90 s for accessories, 30–45 s for posture work.
+- ORDER BY EQUIPMENT: all dumbbell/bench exercises first, then the pulldown/row machine (lat pulldown, seated row), then the cable machine. Never send him back to an earlier station. List chin tucks first (they're done on the way in and out). His gym has a single cable machine, often busy; the pulldown/row machine is a separate machine.
 - No floor exercises (push-ups, floor press) unless his notes ask for them; they're left out of the list below by default.
 - No warm-up section. He warms up with a lighter set or two of each main lift (not logged).
 - Strength focus: main lifts mostly 5–10 reps; accessories 10–15; posture work 12–20.
@@ -194,7 +194,7 @@ function planTool(settings: Settings, withAssessment: boolean) {
         note: { type: 'string', description: '1–2 sentences to the lifter' },
         exercises: {
           type: 'array',
-          description: 'In the order he does them: dumbbell/bench work first, then the pulldown/row machine, then cable work, chin tucks last.',
+          description: 'In the order he does them: chin tucks first (done on the way in and out), then dumbbell/bench work, the pulldown/row machine, then cable work.',
           items: {
             type: 'object',
             required: ['exercise_id', 'sets', 'reps', 'weight', 'rest_seconds'],
@@ -237,7 +237,7 @@ export async function requestPlan(s: AppState, opts: { target?: ScheduleTarget }
   const user = `ABOUT ME (written by the lifter):
 ${settings.aboutMe}
 
-TIME LIMIT: ${settings.sessionMinutes} minutes per workout, everything included.
+TIME LIMIT: ${settings.sessionMinutes} minutes per workout. Gym-time budget for the plan estimate: ${Math.round(budgetSeconds(s) / 60)} minutes${paceFactor(s) < 0.97 ? ` (his workouts run faster than the estimate, so the budget is stretched to match)` : ''}. Chin tucks are done on the way and not counted.
 
 EQUIPMENT
 Dumbbells (lb, per hand): ${settings.dumbbells.join(', ')}
@@ -349,8 +349,13 @@ export async function requestContexts(s: AppState, cards: SpanishCard[]): Promis
   const known = allCards(s.spanish).filter((c) => s.spanish.progress[c.id]?.box >= 1).map((c) => c.word);
   const user = `Words he knows so far: ${known.join(', ')}
 
-For EACH of these words, write 2 new short Spanish sentences that use it in a different way than its current example (different situation, different form if natural — plural, other verb person, question vs statement). Keep the rest of each sentence to very common words, ideally ones from the known list. 3–9 words each.
-${cards.map((c) => `- ${c.word} (${c.en}); current example: ${c.es}`).join('\n')}
+He never sees the same sentence twice, so he learns each word itself rather than one sentence. For EACH of these words, write 3 new short Spanish sentences, each using it in a different situation from each other and from the sentences he's already had (vary the form where natural — plural, other verb person, question vs statement, before vs after the noun). Keep the rest of each sentence to very common words, ideally ones from the known list. 3–9 words each.
+${cards
+  .map((c) => {
+    const had = [c.es, ...usedFor(c, s.spanish)].slice(-8);
+    return `- ${c.word} (${c.en}); already had (don't repeat or lightly reword): ${had.join(' | ')}`;
+  })
+  .join('\n')}
 
 Answer with add_sentences.`;
   const resp = await callClaude(s.settings, {
@@ -386,6 +391,55 @@ Answer with add_sentences.`;
     messages: [{ role: 'user', content: user }]
   });
   return cleanContexts(toolInput<{ items: unknown }>(resp, 'add_sentences').items, s.spanish);
+}
+
+/**
+ * Real Spanish words that look or sound like each word but mean something else (toalla: talla,
+ * tabla), for the "just the word" check near the end of learning a word.
+ */
+export async function requestLookalikes(s: AppState, cards: SpanishCard[]): Promise<Record<string, Context[]>> {
+  if (!cards.length) return s.spanish.lookalikes;
+  const user = `For EACH word below, give 3 or 4 real, common Spanish words or short phrases that LOOK or SOUND similar (similar spelling, same start or ending, one or two letters different) but mean something clearly different — the ones a beginner could mix up when only half remembering. Not synonyms, not related words with the same meaning, not other forms of the same word. Prefer words a traveller might also meet. Give each with a short English meaning (no Spanish in the English). Match the form: with an article if the word has one.
+${cards.map((c) => `- ${c.word} (${c.en})`).join('\n')}
+
+Example: la toalla (the towel) → la talla (the size), la tabla (the board), la tela (the fabric).
+Answer with add_lookalikes.`;
+  const resp = await callClaude(s.settings, {
+    max_tokens: 6000,
+    system: spanishSystem(s.settings),
+    tools: [
+      {
+        name: 'add_lookalikes',
+        description: 'Look-alike words for existing words.',
+        input_schema: {
+          type: 'object',
+          required: ['items'],
+          properties: {
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['word', 'lookalikes'],
+                properties: {
+                  word: { type: 'string', description: 'The word exactly as given' },
+                  lookalikes: {
+                    type: 'array',
+                    items: { type: 'object', required: ['es', 'en'], properties: { es: { type: 'string' }, en: { type: 'string' } } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    tool_choice: { type: 'tool', name: 'add_lookalikes' },
+    messages: [{ role: 'user', content: user }]
+  });
+  const out = cleanLookalikes(toolInput<{ items: unknown }>(resp, 'add_lookalikes').items, s.spanish);
+  // Words it had nothing for: don't ask again (the deck's closest words stand in).
+  for (const c of cards) out[c.id] ??= [];
+  return out;
 }
 
 /** Short readings built mostly from words he knows — comprehensible input between sets. */

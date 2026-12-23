@@ -1,6 +1,6 @@
 import { EXERCISE_BY_ID } from '../data/exercises';
 import type { Plan } from '../lib/types';
-import { GROUP_LABEL, describeBlocks, restText } from './blocks';
+import { describeBlocks, restText } from './blocks';
 
 export function targetText(weight: number, reps: number, sets: number, exerciseId: string, hold?: number) {
   const ex = EXERCISE_BY_ID[exerciseId];
@@ -15,7 +15,7 @@ export default function PlanList({ plan, onOpen }: { plan: Plan; onOpen?: (exerc
   const groups: { label: string; rows: { tag: string; id: string; text: string; rest: number; note?: string }[]; how: string[] }[] = [];
   plan.blocks.forEach((b, bi) => {
     const v = views[bi];
-    if (v.newGroup || !groups.length) groups.push({ label: GROUP_LABEL[v.station], rows: [], how: [] });
+    if (v.newGroup || !groups.length) groups.push({ label: v.label, rows: [], how: [] });
     const g = groups[groups.length - 1];
     if (v.how) g.how.push(v.how);
     b.items.forEach((it, ii) =>

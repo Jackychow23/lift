@@ -39,6 +39,8 @@ export interface Exercise {
   floor?: boolean;
   /** One arm at a time: a set covers both sides, so it takes about twice as long. */
   unilateral?: boolean;
+  /** Done on the way to and from the gym (one set each way), so it doesn't use gym time. */
+  onTheWay?: boolean;
   images: string[];
   steps: string[];
   feel: { main: string[]; also: string[] };
@@ -226,6 +228,10 @@ export interface CardProgress {
   last: number;
   /** "Skip": known already or not wanted. Never shown again until brought back in Settings. */
   skipped?: boolean;
+  /** "Not sure": comes back soon as a look-alike check (just the word, similar-looking options). */
+  unsure?: boolean;
+  /** Passed the look-alike check since it was last missed (it's the last step before "learned"). */
+  alikeDone?: boolean;
 }
 
 export interface SpanishState {
@@ -239,6 +245,10 @@ export interface SpanishState {
   stories: Story[];
   /** Cards + stories answered per day (YYYY-MM-DD), last 90 days. */
   daily: Record<string, number>;
+  /** Every sentence a card has been asked with (normalized Spanish), so no sentence ever comes back. */
+  usedSentences: string[];
+  /** Real Spanish words that look like each card's word, with their meanings (written by Claude). */
+  lookalikes: Record<string, Context[]>;
 }
 
 export interface Assessment {

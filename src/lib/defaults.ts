@@ -50,7 +50,7 @@ export function freshState(): AppState {
     sessions: [],
     posture: [],
     assessment: null,
-    spanish: { progress: {}, extraCards: [], recent: [], contexts: {}, stories: [], daily: {} },
+    spanish: { progress: {}, extraCards: [], recent: [], contexts: {}, stories: [], daily: {}, usedSentences: [], lookalikes: {} },
     claude: { lastError: null, lastSuccess: null },
     notes: []
   };
@@ -82,7 +82,9 @@ export function migrate(raw: unknown): AppState {
       recent: s.spanish?.recent ?? [],
       contexts: preTravel ? {} : s.spanish?.contexts ?? {},
       stories: preTravel ? [] : s.spanish?.stories ?? [],
-      daily: s.spanish?.daily ?? {}
+      daily: s.spanish?.daily ?? {},
+      usedSentences: Array.isArray(s.spanish?.usedSentences) ? s.spanish.usedSentences : [],
+      lookalikes: s.spanish?.lookalikes ?? {}
     },
     claude: { ...base.claude, ...(s.claude ?? {}) }
   };

@@ -7,7 +7,7 @@ import { DEFAULT_ABOUT_ME, DEFAULT_SPANISH_FOCUS, freshState } from '../lib/defa
 import { useOnline } from '../lib/hooks';
 import { setSkipped, skippedCards, stats } from '../lib/srs';
 import { exportJson, importJson } from '../lib/storage';
-import { fitToTime } from '../lib/planner';
+import { budgetSeconds, fillToTime, fitToTime } from '../lib/planner';
 import { useStore } from '../lib/store';
 import type { EquipmentKey, Settings } from '../lib/types';
 import { fmtDate } from '../lib/util';
@@ -174,7 +174,7 @@ export default function SettingsScreen() {
               update((st) => ({
                 ...st,
                 settings: { ...st.settings, sessionMinutes: mins },
-                plan: st.plan && !st.active ? { ...st.plan, blocks: fitToTime(st.plan.blocks, mins * 60) } : st.plan
+                plan: st.plan && !st.active ? { ...st.plan, blocks: fillToTime(fitToTime(st.plan.blocks, budgetSeconds(st, mins)), budgetSeconds(st, mins)) } : st.plan
               }));
             }}
           />

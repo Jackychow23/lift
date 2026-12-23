@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { answer, LEARNED_BOX, markConfident, markStory, MAX_BOX, nextQuestion, nextStory, setSkipped, stats, wordProgress, type Question, type WordProgress } from '../lib/srs';
+import { answer, LEARNED_BOX, markConfident, markStory, markUnsure, MAX_BOX, nextQuestion, nextStory, setSkipped, stats, unmarkUnsure, wordProgress, type Question, type WordProgress } from '../lib/srs';
 import { useStore } from '../lib/store';
 import SpeakButton from './SpeakButton';
-import type { SpanishState, Story } from '../lib/types';
+import type { CardProgress, SpanishState, Story } from '../lib/types';
 
 // Remembered across rest periods within a session: the last few cards, so they're spread out.
 let recentIds: string[] = [];
@@ -19,12 +19,15 @@ function pickItem(sp: SpanishState, practice: boolean): Item | null {
 
 /** `practice` = the Spanish tab (vs. a card during a rest): a few more new words at a time. */
 export default function Flashcard({ practice = false }: { practice?: boolean }) {
-  const { state, update } = useStore();
+  const { state, update, topUpSpanish } = useStore();
   const [item, setItem] = useState<Item | null>(() => pickItem(state.spanish, practice));
   const [picked, setPicked] = useState<number | null>(null);
   const [hinted, setHinted] = useState(false);
   const [showEn, setShowEn] = useState(false);
   const [prog, setProg] = useState<WordProgress | null>(null);
+  /** For "Not sure": how the word stood before and after the answer (so it can be undone). */
+  const [was, setWas] = useState<{ before: CardProgress | undefined; after: CardProgress; prog: WordProgress } | null>(null);
+  const [unsure, setUnsure] = useState(false);
   const st = stats(state.spanish);
 
   if (!item) return null;
@@ -35,6 +38,8 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
     setHinted(false);
     setShowEn(false);
     setProg(null);
+    setWas(null);
+    setUnsure(false);
     setItem(pickItem(sp, practice));
   };
 
@@ -111,9 +116,33 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
     const now = Date.now();
     const right = i === q.answerIndex;
     const before = state.spanish.progress[q.card.id];
-    setProg(wordProgress(before, answer(state.spanish, q.card.id, right, now, hinted).progress[q.card.id], right, now, hinted));
-    update((cur) => ({ ...cur, spanish: answer(cur.spanish, q.card.id, right, now, hinted) }));
+    // The sentence is marked used, so it never comes back for any word.
+    const asked = { mode: q.mode, sentence: q.context.es };
+    const after = answer(state.spanish, q.card.id, right, now, hinted, asked).progress[q.card.id];
+    const p = wordProgress(before, after, right, now, hinted);
+    setProg(p);
+    setWas({ before, after, prog: p });
+    update((cur) => ({ ...cur, spanish: answer(cur.spanish, q.card.id, right, now, hinted, asked) }));
+    // Ask Claude for more sentences / look-alikes when words are running dry (it waits 10 min between asks).
+    void topUpSpanish();
   };
+
+  /** "Not sure" (one tap, tap again to undo): don't move it up yet; quick word-only check in a couple of minutes. */
+  const toggleUnsure = () => {
+    if (!was) return;
+    if (unsure) {
+      update((cur) => ({ ...cur, spanish: unmarkUnsure(cur.spanish, q.card.id, was.after) }));
+      setProg(was.prog);
+      setUnsure(false);
+      return;
+    }
+    const now = Date.now();
+    update((cur) => ({ ...cur, spanish: markUnsure(cur.spanish, q.card.id, was.before, now) }));
+    const box = Math.max(1, was.before?.box ?? 0);
+    setProg({ box, tone: 'same', text: 'Not sure, so it stays at this step. It comes back in a couple of minutes as just the word, with look-alike choices.' });
+    setUnsure(true);
+  };
+  const right = picked === q.answerIndex;
 
   return (
     <section className="flash" aria-label="Spanish flashcard">
@@ -146,10 +175,15 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
           {prog && <WordMeter prog={prog} />}
           <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
             <SpeakButton text={q.card.word} label={q.card.word} />
-            {q.promptLang !== 'es' && <SpeakButton text={q.context.es} label="Sentence" />}
+            {q.promptLang !== 'es' && q.context.es && <SpeakButton text={q.context.es} label="Sentence" />}
           </div>
           {nextBtn}
           <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            {right && (
+              <button type="button" className={unsure ? 'btn armed' : 'btn ghost'} aria-pressed={unsure} onClick={toggleUnsure}>
+                {unsure ? 'Not sure ✓ (tap to undo)' : 'Not sure'}
+              </button>
+            )}
             <ConfirmButton
               key={`c-${q.card.id}`}
               label="Confident"

@@ -5,7 +5,7 @@ import WeekStrip from '../components/WeekStrip';
 import { CALIBRATION_SESSIONS } from '../lib/defaults';
 import { primeAudio } from '../lib/device';
 import { useOnline } from '../lib/hooks';
-import { buildBonusPlan, buildBuiltinPlan, catchUpTarget, estimateMinutes, isCalibrating, regularCount, setCounts, weekInfo, weekSlots } from '../lib/planner';
+import { buildBonusPlan, buildBuiltinPlan, catchUpTarget, estimateSeconds, isCalibrating, paceFactor, regularCount, setCounts, weekInfo, weekSlots } from '../lib/planner';
 import { useStore } from '../lib/store';
 import { DAY_NAMES, daysBetween, isoDate, weekdayIndex } from '../lib/util';
 
@@ -85,7 +85,7 @@ export default function Today({ nav }: { nav: Nav }) {
             <h1 className="h1">{plan.title}</h1>
             <p className="sub">
               {plan.intensity ? `${plan.intensity === 'light' ? 'Light' : 'Heavy'} day · ` : ''}
-              {plan.focus ? `${plan.focus} · ` : ''}about {estimateMinutes(plan.blocks)} min
+              {plan.focus ? `${plan.focus} · ` : ''}about {Math.round((estimateSeconds(plan.blocks) * paceFactor(state)) / 60)} min in the gym
             </p>
           </div>
           <div className="row" style={{ flexWrap: 'wrap' }}>

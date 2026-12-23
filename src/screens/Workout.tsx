@@ -9,7 +9,7 @@ import Sheet from '../components/Sheet';
 import { EXERCISE_BY_ID } from '../data/exercises';
 import { keepScreenOn, primeAudio, rearmOnVisible } from '../lib/device';
 import { useNow } from '../lib/hooks';
-import { alternatives, blockExercises, cableSwap, finished, isCalibrating, lastLogFor, nextSet, remainingSeconds, setCounts, station, swapLog } from '../lib/planner';
+import { alternatives, blockExercises, cableSwap, finished, isCalibrating, lastLogFor, nextSet, onTheWay, paceFactor, remainingSeconds, setCounts, station, swapLog } from '../lib/planner';
 import { GROUP_LABEL, describeBlocks, restText } from '../components/blocks';
 import { useStore } from '../lib/store';
 import type { Session } from '../lib/types';
@@ -125,7 +125,8 @@ export default function Workout({ nav }: { nav: Nav }) {
   };
 
   const elapsed = (now - new Date(session.startedAt).getTime()) / 1000;
-  const left = remainingSeconds(session);
+  // At his real pace; chin tucks on the way aren't gym time.
+  const left = remainingSeconds(session) * paceFactor(state);
   const limit = state.settings.sessionMinutes * 60;
   const overBy = Math.round((elapsed + left - limit) / 60);
   const lastText = (exId: string, si: number) => {
@@ -185,7 +186,7 @@ export default function Workout({ nav }: { nav: Nav }) {
             <div className="stack" key={bi} style={{ gap: 10 }}>
               {(v.newGroup || v.how) && (
                 <div className="stack" style={{ gap: 2, padding: bi === 0 ? '0 4px' : '8px 4px 0' }}>
-                  {v.newGroup && <span className="label">{GROUP_LABEL[v.station]}</span>}
+                  {v.newGroup && <span className="label">{v.label}</span>}
                   {v.how && <span className="small">{v.how}</span>}
                 </div>
               )}
@@ -206,6 +207,7 @@ export default function Workout({ nav }: { nav: Nav }) {
                           {log.holdSeconds ? ` · ${log.holdSeconds} s hold` : ''}
                           {!bw && t ? ` · ${t.weight} lb${ex?.load === 'dumbbell' ? ' each hand' : ''}` : ''}
                         </span>
+                        {onTheWay(log.exerciseId) && <span className="note-line">On the way: one set walking in, one walking out. Not counted in gym time.</span>}
                         {log.note && <span className="note-line">{log.note}</span>}
                       </div>
                       <div className="ex-actions">

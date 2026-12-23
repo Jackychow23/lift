@@ -14,6 +14,9 @@ import {
   remainingSeconds,
   availableWeights,
   cableSwap,
+  budgetSeconds,
+  paceFactor,
+  isMainLift,
   plannable,
   swapLog,
   nextSet,
@@ -25,7 +28,7 @@ import {
   station,
   weekInfo
 } from './planner';
-import { answer, buildQuestion, cleanStories, contextsFor, findHighlight, markConfident, maskAnswer, nextQuestion, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, wordProgress } from './srs';
+import { answer, buildQuestion, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -70,10 +73,10 @@ describe('built-in planner', () => {
     const s = freshState();
     const p = buildBuiltinPlan(s);
     expect(p.dayType).toBe('A');
-    const sets = p.blocks.flatMap((b) => b.items).reduce((n, i) => n + i.sets, 0);
+    const sets = p.blocks.flatMap((b) => b.items).filter((i) => i.exerciseId !== 'chin_tuck').reduce((n, i) => n + i.sets, 0);
     expect(sets).toBeGreaterThanOrEqual(10);
-    expect(sets).toBeLessThanOrEqual(14);
-    const bench = p.blocks[0].items.find((i) => i.exerciseId === 'db_bench_press')!;
+    expect(sets).toBeLessThanOrEqual(16);
+    const bench = p.blocks.flatMap((b) => b.items).find((i) => i.exerciseId === 'db_bench_press')!;
     expect(bench.weight).toBe(30);
     expect(p.blocks.flatMap((b) => b.items).some((i) => EXERCISE_BY_ID[i.exerciseId].legs)).toBe(false);
     expect(p.blocks.flatMap((b) => b.items).some((i) => i.exerciseId === 'chin_tuck')).toBe(true);
@@ -128,7 +131,7 @@ describe('built-in planner', () => {
       expect(p.blocks.every((b) => b.items.length === 1)).toBe(true);
       const stations = p.blocks.map((b) => station(EXERCISE_BY_ID[b.items[0].exerciseId])).filter((x) => x !== 'anywhere');
       expect(stations.indexOf('cable')).toBeGreaterThan(stations.lastIndexOf('dumbbells'));
-      expect(p.blocks[0].restSeconds).toBeGreaterThanOrEqual(120);
+      expect(p.blocks.find((b) => isMainLift(EXERCISE_BY_ID[b.items[0].exerciseId]))!.restSeconds).toBeGreaterThanOrEqual(150);
       expect(p.blocks.some((b) => EXERCISE_BY_ID[b.items[0].exerciseId].floor)).toBe(false);
     }
   });
@@ -148,8 +151,47 @@ describe('built-in planner', () => {
     const plan = buildBuiltinPlan(freshState());
     const sess = startSession(plan);
     expect(remainingSeconds(sess)).toBe(estimateSeconds(plan.blocks));
-    sess.exercises[0].sets[0].done = true;
+    sess.exercises.find((e) => e.exerciseId !== 'chin_tuck')!.sets[0].done = true;
     expect(remainingSeconds(sess)).toBeLessThan(estimateSeconds(plan.blocks));
+  });
+
+  it('chin tucks are done on the way: first in the list, not gym time, and next only on the way out', () => {
+    const plan = buildBuiltinPlan(freshState(), 'A');
+    expect(plan.blocks[0].items[0].exerciseId).toBe('chin_tuck');
+    const withoutTucks = { ...plan, blocks: plan.blocks.slice(1) };
+    expect(estimateSeconds(plan.blocks)).toBe(estimateSeconds(withoutTucks.blocks));
+    const sess = startSession(plan);
+    expect(sess.exercises[nextSet(sess)!.ex].exerciseId).not.toBe('chin_tuck');
+    sess.exercises.forEach((e) => e.exerciseId !== 'chin_tuck' && e.sets.forEach((x) => (x.done = true)));
+    expect(sess.exercises[nextSet(sess)!.ex].exerciseId).toBe('chin_tuck');
+  });
+
+  it('learns his real pace and uses spare time: 3-minute rests, then one more exercise', () => {
+    const s = freshState();
+    const normal = buildBuiltinPlan(s, 'A');
+    // Two past workouts that went at ~75% of the estimate.
+    for (let k = 0; k < 2; k++) {
+      const sess = startSession(normal);
+      const t0 = Date.parse('2026-12-01T18:00:00Z') + k * 86_400_000;
+      let t = t0;
+      const est = estimateSeconds(normal.blocks);
+      const gymSets = sess.exercises.filter((e) => e.exerciseId !== 'chin_tuck').flatMap((e) => e.sets);
+      gymSets.forEach((x) => {
+        t += ((est * 0.72) / gymSets.length) * 1000;
+        x.done = true;
+        x.doneAt = new Date(t).toISOString();
+      });
+      sess.finishedAt = new Date(t).toISOString();
+      s.sessions.push(sess);
+    }
+    expect(paceFactor(s)).toBeLessThan(0.85);
+    expect(budgetSeconds(s)).toBeGreaterThan(30 * 60);
+    const fast = buildBuiltinPlan(s, 'A');
+    const ids = fast.blocks.map((b) => b.items[0].exerciseId);
+    const mains = fast.blocks.filter((b) => isMainLift(EXERCISE_BY_ID[b.items[0].exerciseId]));
+    expect(mains.every((b) => b.restSeconds === 180)).toBe(true);
+    expect(ids.length).toBeGreaterThan(normal.blocks.length);
+    expect(estimateSeconds(fast.blocks) * paceFactor(s)).toBeLessThanOrEqual(30 * 60 + 1);
   });
 
   it('a 15-set paired plan like the first workout would have been trimmed to fit', () => {
@@ -260,7 +302,7 @@ describe('guardrails on Claude plans', () => {
     const ids = plan.blocks.map((b) => b.items[0].exerciseId);
     expect(ids.some((id) => EXERCISE_BY_ID[id].floor)).toBe(false); // push-up swapped for a bench stand-in
     expect(ids[ids.length - 1]).toBe('face_pull'); // cable work moved after the dumbbell work
-    expect(plan.blocks.find((b) => b.items[0].exerciseId === 'db_bench_press')!.restSeconds).toBe(150);
+    expect(plan.blocks.find((b) => b.items[0].exerciseId === 'db_bench_press')!.restSeconds).toBeGreaterThanOrEqual(150);
   });
 });
 
@@ -278,7 +320,8 @@ describe('workout flow', () => {
 
   it('an old-style two-station pair is done one exercise at a time', () => {
     const base = buildBuiltinPlan(freshState());
-    const legacy = { ...base, blocks: [{ label: 'Pair', kind: 'pair' as const, restSeconds: 90, items: [base.blocks[0].items[0], { ...base.blocks[0].items[0], exerciseId: 'seated_cable_row' }] }] };
+    const bench = base.blocks.flatMap((b) => b.items).find((i) => i.exerciseId === 'db_bench_press')!;
+    const legacy = { ...base, blocks: [{ label: 'Pair', kind: 'pair' as const, restSeconds: 90, items: [{ ...bench, sets: 3 }, { ...bench, sets: 3, exerciseId: 'seated_cable_row' }] }] };
     const s = startSession(legacy);
     const order: string[] = [];
     for (let i = 0; i < 4; i++) {
@@ -758,6 +801,117 @@ describe('Spanish cards', () => {
     sp = answer(sp, id, true, 0);
     sp = answer(sp, id, true, 1, true);
     expect(sp.progress[id].box).toBe(1);
+  });
+
+  it('"Not sure" holds the word at its step and brings it back soon as just the word, with look-alike choices', () => {
+    let sp = freshState().spanish;
+    const card = BASE_DECK.find((c) => c.word === 'claro')!;
+    const t0 = 5_000_000_000;
+    sp = answer(sp, card.id, true, t0); // new word, right: step 1
+    const before = sp.progress[card.id];
+    const t1 = t0 + 3 * 60_000;
+    const q1 = nextQuestion(sp, t1, [], () => 0.3, true)!;
+    expect(q1.card.id).toBe(card.id);
+    const asked = { mode: q1.mode, sentence: q1.context.es };
+    const after = answer(sp, card.id, true, t1, false, asked);
+    expect(after.progress[card.id].box).toBe(2);
+    // He wasn't sure: it stays at step 1, comes back in ~2 min, and the answer can be undone.
+    sp = markUnsure(after, card.id, before, t1);
+    expect(sp.progress[card.id]).toMatchObject({ box: 1, unsure: true });
+    expect(sp.progress[card.id].due - t1).toBe(2 * 60_000);
+    expect(unmarkUnsure(sp, card.id, after.progress[card.id]).progress[card.id]).toEqual(after.progress[card.id]);
+    // Next time: just the word, no sentence, wrong answers that look like it (claro → caro…).
+    const t2 = t1 + 2 * 60_000 + 1;
+    const q2 = nextQuestion(sp, t2, [], () => 0.3, true)!;
+    expect(q2.card.id).toBe(card.id);
+    expect(q2.mode).toBe('lookalike');
+    expect(q2.context.es).toBe('');
+    expect(q2.options).toHaveLength(4);
+    expect(new Set(q2.options).size).toBe(4);
+    const alikes = lookalikesFor(card, sp).map((a) => (q2.optionsLang === 'es' ? a.es : a.en));
+    expect(q2.options.filter((o) => alikes.includes(o)).length).toBeGreaterThanOrEqual(2);
+    expect(q2.explain).toMatch(/mix up with/);
+    // Getting it moves it up and clears "not sure".
+    sp = answer(sp, card.id, true, t2, false, { mode: q2.mode });
+    expect(sp.progress[card.id].box).toBe(2);
+    expect(sp.progress[card.id].unsure).toBeUndefined();
+    expect(sp.progress[card.id].alikeDone).toBe(true);
+  });
+
+  it('the last step before "learned" is a look-alike check, once per time through', () => {
+    let sp = freshState().spanish;
+    const card = BASE_DECK.find((c) => c.word === 'la cuenta')!;
+    const t0 = 5_000_000_000;
+    sp.progress[card.id] = { box: LEARNED_BOX - 1, due: t0, seen: 2, correct: 2, last: t0 - 20 * 60_000 };
+    const q = nextQuestion(sp, t0 + 1, [], () => 0.3, true)!;
+    expect(q.card.id).toBe(card.id);
+    expect(q.mode).toBe('lookalike');
+    // A miss sends it back; when it reaches the last step again, the check comes round again.
+    sp = answer(sp, card.id, false, t0 + 1, false, { mode: q.mode });
+    expect(sp.progress[card.id].box).toBe(1);
+    sp.progress[card.id] = { ...sp.progress[card.id], box: LEARNED_BOX - 1, due: t0 + 10 };
+    expect(nextQuestion(sp, t0 + 20, [], () => 0.3, true)!.mode).toBe('lookalike');
+    // Pass it, and it's learned.
+    sp = answer(sp, card.id, true, t0 + 20, false, { mode: 'lookalike' });
+    expect(sp.progress[card.id].box).toBe(LEARNED_BOX);
+  });
+
+  it('Claude look-alikes: real different words only, never the word itself or a same-meaning word', () => {
+    const sp = freshState().spanish;
+    const card = BASE_DECK.find((c) => c.word === 'claro')!;
+    const out = cleanLookalikes(
+      [{ word: 'claro', lookalikes: [{ es: 'caro', en: 'expensive' }, { es: 'Claro', en: 'sure' }, { es: 'claro que sí', en: 'of course' }, { es: 'el clavo', en: 'the nail' }, { es: 'el carro', en: 'the car' }, { es: 'caro', en: 'pricey' }] }],
+      sp
+    );
+    expect(out[card.id].map((x) => x.es)).toEqual(['caro', 'el clavo', 'el carro']);
+    const q = nextQuestion({ ...sp, lookalikes: out, progress: { [card.id]: { box: 1, due: 0, seen: 1, correct: 1, last: 0, unsure: true } } }, 1, [], () => 0.3, true)!;
+    expect(q.mode).toBe('lookalike');
+    expect(q.explain).toMatch(/el clavo/);
+  });
+
+  it('never shows the same sentence twice, for any word; word-only questions fill in when sentences run out', () => {
+    let sp = freshState().spanish;
+    const start = new Date(2026, 11, 1, 20, 0).getTime();
+    const seen = new Set<string>();
+    let recent: string[] = [];
+    let wordOnly = 0;
+    let total = 0;
+    for (let day = 0; day < 10; day++)
+      for (let k = 0; k < 60; k++) {
+        const t = start + day * 86_400_000 + k * 15_000;
+        const q = nextQuestion(sp, t, recent, () => 0.4, true)!;
+        total++;
+        if (q.context.es) {
+          const n = normSentence(q.context.es);
+          expect(seen.has(n), `repeated: ${q.context.es}`).toBe(false);
+          seen.add(n);
+        } else wordOnly++;
+        recent = [...recent, q.card.id].slice(-5);
+        sp = answer(sp, q.card.id, k % 8 !== 7, t, false, { mode: q.mode, sentence: q.context.es });
+      }
+    expect(seen.size).toBe(sp.usedSentences.length);
+    // Without Claude topping up sentences, the deck runs dry for some words; the rest of the
+    // questions are word-only rather than repeats.
+    expect(wordOnly).toBeGreaterThan(0);
+    expect(wordOnly).toBeLessThan(total);
+    // A new word's own sentence is kept for its introduction rather than spent on another word.
+    const unseen = BASE_DECK.filter((c) => !sp.progress[c.id]);
+    expect(unseen.length).toBeGreaterThan(0);
+    expect(unseen.filter((c) => sp.usedSentences.includes(normSentence(c.es)))).toHaveLength(0);
+    // Those running dry (and the next new words) are what Claude is asked to write sentences for.
+    const need = needSentences(sp, 25);
+    expect(need.length).toBe(25);
+    expect(need.every((c) => !sp.progress[c.id] || freshContexts(c, sp).length < 2)).toBe(true);
+  });
+
+  it("Claude's new sentences and cards never bring back a sentence he's had", () => {
+    const sp0 = freshState().spanish;
+    const card = BASE_DECK.find((c) => c.word === 'la habitación')!;
+    const sp = { ...sp0, usedSentences: [normSentence('La habitación es grande.')] };
+    const ctx = cleanContexts([{ word: 'la habitación', sentences: [{ es: 'La habitación es grande.', en: 'The room is big.' }, { es: '¿La habitación tiene baño?', en: 'Does the room have a bathroom?' }] }], sp);
+    expect(ctx[card.id].map((c) => c.es)).toEqual(['¿La habitación tiene baño?']);
+    expect(freshContexts(card, { ...sp, contexts: ctx }).some((c) => c.es === '¿La habitación tiene baño?')).toBe(true);
+    expect(cleanNewCards([{ word: 'grande', en: 'big', es: 'La habitación es grande.', sentence_en: 'The room is big.', level: 1 }], sp)).toHaveLength(0);
   });
 
   it('only keeps well-formed stories', () => {

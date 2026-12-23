@@ -2,7 +2,7 @@
 // weekly bookkeeping (bonus day) and session helpers.
 import { EXERCISES, EXERCISE_BY_ID } from '../data/exercises';
 import { CALIBRATION_SESSIONS } from './defaults';
-import type { AppState, DayType, Exercise, ExerciseLog, Intensity, Plan, PlanBlock, Session, Settings } from './types';
+import type { AppState, DayType, Exercise, ExerciseLog, Intensity, Plan, PlanBlock, PlanItem, Session, Settings } from './types';
 import { addDays, DAY_NAMES, e1rm, isoDate, sameDay, sameWeek, uid, weekdayIndex, weekStart } from './util';
 
 // ───────── equipment & weights ─────────
@@ -88,6 +88,9 @@ export const STATION_LABEL: Record<Station, string> = { dumbbells: 'Dumbbells', 
 /** Walking order: benches, then the pulldown/row machine, then the (often busy) cable machine. */
 const STATION_RANK: Record<Station, number> = { dumbbells: 0, machine: 1, cable: 2, anywhere: 0 };
 
+/** Chin tucks: one set walking in, one walking out. Not part of the gym time. */
+export const onTheWay = (exId: string | undefined) => !!(exId && EXERCISE_BY_ID[exId]?.onTheWay);
+
 /** The equipment a group of exercises shares, or null if they'd need two stations. */
 export function sharedStation(ids: string[]): Station | null {
   const st = [...new Set(ids.map((id) => station(EXERCISE_BY_ID[id])).filter((s) => s !== 'anywhere'))];
@@ -132,16 +135,99 @@ export function setSeconds(ex: Exercise, reps: number, hold?: number): number {
 /** Estimated workout length: set-up, warm-up sets for main lifts, working sets and the rests between them. */
 export function estimateSeconds(blocks: PlanBlock[]): number {
   let t = 0;
-  blocks.forEach((b, bi) =>
-    b.items.forEach((it, ii) => {
+  let first = true;
+  blocks.forEach((b) =>
+    b.items.forEach((it) => {
       const ex = EXERCISE_BY_ID[it.exerciseId];
-      if (!ex) return;
-      if (bi > 0 || ii > 0) t += SETUP_SECONDS;
+      if (!ex || ex.onTheWay) return;
+      if (!first) t += SETUP_SECONDS;
+      first = false;
       if (isMainLift(ex)) t += WARMUP_SECONDS;
       t += it.sets * setSeconds(ex, it.reps, it.holdSeconds) + Math.max(0, it.sets - 1) * b.restSeconds;
     })
   );
   return t;
+}
+
+/**
+ * How his real workouts compare with the estimate: gym time from the first set to the last
+ * (chin tucks on the way left out) over what the estimate says for the same sets. Median of the
+ * last 5 workouts, kept between 0.75 and 1.1; 1 until there are 2 workouts to go on.
+ */
+export function paceFactor(s: AppState): number {
+  const ratios: number[] = [];
+  for (const sess of finished(s).slice(-8)) {
+    const logs = sess.exercises.filter((e) => !onTheWay(e.exerciseId) && e.sets.some((x) => x.done && x.doneAt));
+    const times = logs.flatMap((e) => e.sets.filter((x) => x.done && x.doneAt).map((x) => Date.parse(x.doneAt!)));
+    if (times.length < 6) continue;
+    const actual = (Math.max(...times) - Math.min(...times)) / 1000;
+    let est = 0;
+    logs.forEach((log, i) => {
+      const ex = EXERCISE_BY_ID[log.exerciseId];
+      if (!ex) return;
+      const done = log.sets.filter((x) => x.done);
+      const rest = sess.blocks[log.blockIndex]?.restSeconds ?? 60;
+      if (i > 0) est += SETUP_SECONDS + (isMainLift(ex) ? WARMUP_SECONDS : 0);
+      est += done.reduce((n, x) => n + setSeconds(ex, x.reps, log.holdSeconds), 0) + Math.max(0, done.length - 1) * rest;
+      if (i === 0) est -= setSeconds(ex, done[0].reps, log.holdSeconds); // timing starts when the first set is logged
+    });
+    if (est < 600) continue;
+    const r = actual / est;
+    if (r > 0.4 && r < 2) ratios.push(r);
+  }
+  const last = ratios.slice(-5).sort((a, b) => a - b);
+  if (last.length < 2) return 1;
+  const mid = Math.floor(last.length / 2);
+  const median = last.length % 2 ? last[mid] : (last[mid - 1] + last[mid]) / 2;
+  return Math.min(1.1, Math.max(0.75, median));
+}
+
+/** Gym time to plan for: his time limit, adjusted to how fast his workouts really go. */
+export const budgetSeconds = (s: AppState, minutes = s.settings.sessionMinutes) => Math.round((minutes * 60) / paceFactor(s));
+
+/** Rest on the main lifts when there's time for it: 3 minutes helps strength. */
+export const MAIN_REST_FULL = 180;
+
+/**
+ * Use leftover time: first longer rests on the main lifts (up to 3 min), then one more
+ * exercise from `extras` (first one that fits, 2–3 sets), then an extra set on a main lift.
+ */
+export function fillToTime(blocks: PlanBlock[], limitSeconds: number, extras: PlanItem[] = []): PlanBlock[] {
+  let out: PlanBlock[] = blocks.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
+  const fits = (bs: PlanBlock[]) => estimateSeconds(bs) <= limitSeconds;
+  for (const b of out) {
+    const ex = EXERCISE_BY_ID[b.items[0]?.exerciseId];
+    if (!isMainLift(ex) || b.restSeconds >= MAIN_REST_FULL) continue;
+    const before = b.restSeconds;
+    b.restSeconds = MAIN_REST_FULL;
+    if (!fits(out)) b.restSeconds = before;
+  }
+  const inPlan = new Set(out.flatMap((b) => b.items.map((i) => i.exerciseId)));
+  for (const extra of extras) {
+    const ex = EXERCISE_BY_ID[extra.exerciseId];
+    if (!ex || inPlan.has(ex.id)) continue;
+    let added: PlanBlock[] | null = null;
+    for (const sets of [3, 2]) {
+      const block: PlanBlock = { label: ex.name, kind: kindFor(ex), restSeconds: defaultRest(ex), items: [{ ...extra, sets }] };
+      const trial = orderByStation([...out, block]);
+      if (fits(trial)) {
+        added = trial;
+        break;
+      }
+    }
+    if (added) {
+      out = added;
+      break;
+    }
+  }
+  for (const b of out) {
+    const it = b.items[0];
+    if (!isMainLift(EXERCISE_BY_ID[it?.exerciseId]) || it.sets >= 4) continue;
+    it.sets += 1;
+    if (!fits(out)) it.sets -= 1;
+    else break;
+  }
+  return out;
 }
 
 export const estimateMinutes = (blocks: PlanBlock[]) => Math.round(estimateSeconds(blocks) / 60);
@@ -153,7 +239,7 @@ export function remainingSeconds(session: Session): number {
   let skipSetup = !session.exercises.some((e) => e.sets.some((x) => x.done));
   session.exercises.forEach((log) => {
     const ex = EXERCISE_BY_ID[log.exerciseId];
-    if (!ex) return;
+    if (!ex || ex.onTheWay) return;
     const left = log.sets.filter((x) => !x.done);
     if (!left.length) return;
     const started = log.sets.some((x) => x.done);
@@ -200,6 +286,7 @@ export function orderByStation(blocks: PlanBlock[]): PlanBlock[] {
   let prev: Station = 'dumbbells';
   return blocks
     .map((b, i) => {
+      if (b.items.every((x) => onTheWay(x.exerciseId))) return { b, i, r: -1 };
       const st = sharedStation(b.items.map((x) => x.exerciseId)) ?? 'cable';
       const eff = st === 'anywhere' ? prev : st;
       prev = eff;
@@ -448,6 +535,21 @@ export const INTENSITY_NOTE: Record<Intensity, string> = {
   light: 'Light day (third day in a row): lighter weights, a few more reps, smooth and fast. Nothing grindy.'
 };
 
+/** When there's time left, one more exercise for what the day doesn't cover (arms, side delts, rear delts). */
+const EXTRAS: Record<DayType, string[]> = {
+  A: ['db_hammer_curl', 'db_lateral_raise', 'rear_delt_fly'],
+  B: ['db_overhead_triceps', 'db_lateral_raise', 'db_hammer_curl']
+};
+
+function extrasFor(s: AppState, dayType: DayType, done: Session[], calibrating: boolean, light: boolean): PlanItem[] {
+  return EXTRAS[dayType].flatMap((id) => {
+    const ex = EXERCISE_BY_ID[id];
+    if (!ex || !plannable(ex, s.settings)) return [];
+    const t = nextTarget(ex, done, s.settings, calibrating, light);
+    return [{ exerciseId: id, sets: 2, reps: t.reps, weight: t.weight, note: t.note }];
+  });
+}
+
 export function buildBuiltinPlan(s: AppState, target?: ScheduleTarget | DayType): Plan {
   const tg = asTarget(s, target);
   const dayType = tg.dayType;
@@ -498,7 +600,7 @@ export function buildBuiltinPlan(s: AppState, target?: ScheduleTarget | DayType)
     title: t.title,
     focus: t.focus,
     note,
-    blocks: fitToTime(orderByStation(blocks), s.settings.sessionMinutes * 60)
+    blocks: fillToTime(fitToTime(orderByStation(blocks), budgetSeconds(s)), budgetSeconds(s), extrasFor(s, dayType, done, calibrating, light))
   };
 }
 
@@ -557,7 +659,7 @@ export function buildBonusPlan(s: AppState): Plan | null {
     title: `Bonus: ${weakest.title.replace(/^Bonus:\s*/, '')}`,
     focus: 'Another go at your weakest day this week',
     note: 'Same targets as the day that went worst. Beat them if you can; it counts toward next week.',
-    blocks: fitToTime(blocks, s.settings.sessionMinutes * 60)
+    blocks: fillToTime(fitToTime(orderByStation(blocks), budgetSeconds(s)), budgetSeconds(s))
   };
 }
 
@@ -607,6 +709,12 @@ export function blockExercises(session: Session, bi: number) {
  * If a swap left a pair on two stations, it does them one after the other instead.
  */
 export function nextSet(session: Session): { ex: number; set: number } | null {
+  // Gym work first; chin tucks on the way are next only once everything else is done (walking out).
+  const gym = nextSetWhere(session, (id) => !onTheWay(id));
+  return gym ?? nextSetWhere(session, () => true);
+}
+
+function nextSetWhere(session: Session, ok: (exId: string) => boolean): { ex: number; set: number } | null {
   for (let bi = 0; bi < session.blocks.length; bi++) {
     const { idx, alternate } = blockExercises(session, bi);
     if (alternate) {
@@ -614,10 +722,11 @@ export function nextSet(session: Session): { ex: number; set: number } | null {
       for (let r = 0; r < rounds; r++)
         for (const i of idx) {
           const set = session.exercises[i].sets[r];
-          if (set && !set.done) return { ex: i, set: r };
+          if (set && !set.done && ok(session.exercises[i].exerciseId)) return { ex: i, set: r };
         }
     } else {
       for (const i of idx) {
+        if (!ok(session.exercises[i].exerciseId)) continue;
         const r = session.exercises[i].sets.findIndex((x) => !x.done);
         if (r >= 0) return { ex: i, set: r };
       }
@@ -752,6 +861,6 @@ export function sanitizePlan(raw: RawPlan, s: AppState, target?: ScheduleTarget 
     title: String(raw.title || TEMPLATES[dayType].title).slice(0, 40),
     focus: String(raw.focus || '').slice(0, 80),
     note: String(raw.note || '').slice(0, 280),
-    blocks: fitToTime(orderByStation(blocks), s.settings.sessionMinutes * 60)
+    blocks: fillToTime(fitToTime(orderByStation(blocks), budgetSeconds(s)), budgetSeconds(s))
   };
 }

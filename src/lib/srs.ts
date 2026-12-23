@@ -24,7 +24,8 @@ export const NEW_WORD_GAP = 2;
 /** Cards seen in the last few turns aren't picked again if anything else will do. */
 export const RECENT_SPREAD = 3;
 
-export type Mode = 'word' | 'cloze' | 'sentence' | 'reverse';
+/** lookalike = just the word, with similar-looking words as the wrong answers (no sentence). */
+export type Mode = 'word' | 'cloze' | 'sentence' | 'reverse' | 'lookalike';
 
 export interface Question {
   card: SpanishCard;
@@ -41,7 +42,7 @@ export interface Question {
   optionsLang: 'es' | 'en';
   answerIndex: number;
   explain: string;
-  /** The sentence used this time, with its English. */
+  /** The sentence used this time, with its English (empty for a look-alike check). */
   context: Context;
 }
 
@@ -164,12 +165,99 @@ export function findHighlight(sentence: string, word: string): [string, string, 
 
 /** Every sentence available for a card: its own, others in the deck that use the word, and Claude's. */
 export function contextsFor(card: SpanishCard, sp: SpanishState): Context[] {
+  // Its own sentence, then ones written for it, then other cards' sentences that happen to use it.
   const out: Context[] = [{ es: card.es, en: card.sentenceEn }];
+  for (const c of sp.contexts[card.id] ?? []) if (!out.some((o) => o.es === c.es)) out.push(c);
   for (const c of allCards(sp)) {
     if (c.id === card.id || out.some((o) => o.es === c.es)) continue;
     if (findHighlight(c.es, card.word)) out.push({ es: c.es, en: c.sentenceEn });
   }
-  for (const c of sp.contexts[card.id] ?? []) if (!out.some((o) => o.es === c.es)) out.push(c);
+  return out;
+}
+
+/** Sentences compare equal regardless of case, accents on capitals, spacing and end punctuation. */
+export const normSentence = (es: string) => es.toLowerCase().replace(/[¿?¡!.,;:]/g, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * Sentences for this card he has never been asked with — for any word, since a sentence he's
+ * seen before can give the answer away by memory rather than by knowing the word.
+ */
+export function freshContexts(card: SpanishCard, sp: SpanishState): Context[] {
+  const used = new Set(sp.usedSentences ?? []);
+  const fresh = contextsFor(card, sp).filter((c) => !used.has(normSentence(c.es)));
+  // Another word's own sentence is kept back until that word has been introduced, so it's still
+  // new when that word's turn comes.
+  const ownerNotMet = new Set(allCards(sp).filter((c) => c.id !== card.id && !sp.progress[c.id]).map((c) => normSentence(c.es)));
+  return fresh.filter((c) => !ownerNotMet.has(normSentence(c.es)));
+}
+
+/**
+ * Words that need more sentences from Claude, so none has to repeat: ones he's met that are down
+ * to their last unused sentence (soonest due first), then the next few new words, so they have
+ * more than their first sentence ready for their second showing.
+ */
+export function needSentences(sp: SpanishState, max = 25): SpanishCard[] {
+  const cards = activeCards(sp);
+  const met = cards
+    .filter((c) => (sp.progress[c.id]?.box ?? 0) >= 1 && freshContexts(c, sp).length < 2)
+    .sort((a, b) => sp.progress[a.id].due - sp.progress[b.id].due);
+  const upcoming = cards
+    .filter((c) => !sp.progress[c.id])
+    .sort((a, b) => a.level - b.level)
+    .slice(0, 8)
+    .filter((c) => freshContexts(c, sp).length < 3);
+  return [...met, ...upcoming].slice(0, max);
+}
+
+/** Sentences already used that contain this word (so Claude can be told not to repeat them). */
+export const usedFor = (card: SpanishCard, sp: SpanishState): string[] => (sp.usedSentences ?? []).filter((u) => findHighlight(u, card.word));
+
+const fold = (w: string) => stripArticle(w).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** Edit distance (with swaps), for "looks like" comparisons. */
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  return d[a.length][b.length];
+}
+
+/** Below this, two words look alike enough to mix up (e.g. 0.4: cerca/cerveza, 0.5: tarde/tarjeta). */
+export const LOOKS_ALIKE = 0.6;
+
+/** 0 = identical spelling, 1 = nothing alike. Same first letters count for a bit extra. */
+export function lookDistance(a: string, b: string): number {
+  const x = fold(a);
+  const y = fold(b);
+  const base = editDistance(x, y) / Math.max(x.length, y.length, 1);
+  const samePrefix = x.slice(0, 2) === y.slice(0, 2) ? 0.1 : 0;
+  return base - samePrefix;
+}
+
+/**
+ * Words that look like this one, with their meanings: Claude's list for the card when there is
+ * one (real Spanish words like talla/tabla for toalla), topped up with the closest-looking words in the deck.
+ */
+export function lookalikesFor(card: SpanishCard, sp: SpanishState, n = 3): Context[] {
+  const out: Context[] = [];
+  const taken = (c: Context) =>
+    out.some((o) => fold(o.es) === fold(c.es) || meaningsOverlap(o.en, c.en)) || fold(c.es) === fold(card.word) || meaningsOverlap(c.en, card.en) || sameUse(c.es, card.word);
+  for (const c of sp.lookalikes?.[card.id] ?? []) if (out.length < n && !taken(c)) out.push(c);
+  const deck = allCards(sp)
+    .filter((c) => c.id !== card.id)
+    .map((c) => ({ c, d: lookDistance(card.word, c.word) }))
+    .filter((x) => x.d <= LOOKS_ALIKE)
+    .sort((a, b) => a.d - b.d);
+  for (const { c } of deck) {
+    if (out.length >= n) break;
+    const alike = { es: c.word, en: c.en };
+    if (!taken(alike)) out.push(alike);
+  }
   return out;
 }
 
@@ -234,7 +322,9 @@ export function buildQuestion(
   mode: Mode,
   pool: SpanishCard[],
   rand: () => number = Math.random,
-  context: Context = { es: card.es, en: card.sentenceEn }
+  context: Context = { es: card.es, en: card.sentenceEn },
+  alikes: Context[] = [],
+  toEnglish = true
 ): Question {
   const hook = card.hook ? ` ${card.hook}` : '';
   let correct: string;
@@ -242,7 +332,21 @@ export function buildQuestion(
   let q: Omit<Question, 'options' | 'answerIndex'>;
   const hl = findHighlight(context.es, card.word);
 
-  if (mode === 'cloze' && hl) {
+  if (mode === 'lookalike') {
+    // Just the word: the wrong answers are words that look like it, so a vague memory isn't enough.
+    const meaning = `${card.word} = ${card.en}${/[.?!]$/.test(card.en) ? '' : '.'}`;
+    const others3 = alikes.slice(0, 3);
+    const contrast = others3.length ? ` Don’t mix up with: ${others3.map((a) => `${a.es} = ${a.en}`).join(' · ')}.` : '';
+    correct = toEnglish ? card.en : card.word;
+    others = others3.map((a) => (toEnglish ? a.en : a.es));
+    if (others.length < 3) others.push(...distractors(card, pool, (c) => (toEnglish ? c.en : c.word), 3 - others.length, rand, correct).filter((d) => !others.includes(d)));
+    q = {
+      card, mode, prompt: toEnglish ? card.word : card.en, promptLang: toEnglish ? 'es' : 'en', highlight: null, support: null,
+      question: toEnglish ? 'Just the word: what does it mean?' : 'Just the word: which one is it?', optionsLang: toEnglish ? 'en' : 'es',
+      context: { es: '', en: '' },
+      explain: `${meaning}${contrast}${hook}`
+    };
+  } else if (mode === 'cloze' && hl) {
     // Use the form the sentence actually has (with or without article), and match the distractors to it.
     const bare = hl[1].toLowerCase() === stripArticle(card.word).toLowerCase();
     const form = (c: SpanishCard) => (bare ? stripArticle(c.word) : c.word.replace(PUNCT, ''));
@@ -289,9 +393,19 @@ export function nextQuestion(sp: SpanishState, now = Date.now(), recent: string 
   const card = pickCard(sp, now, recent, practice);
   if (!card) return null;
   const p = sp.progress[card.id];
-  const ctxs = contextsFor(card, sp);
-  // First time: the card's own sentence. After that, rotate so it's a different sentence each review.
-  const context = !p || p.seen === 0 ? ctxs[0] : ctxs[p.seen % ctxs.length];
+  const alikes = lookalikesFor(card, sp);
+  const toEnglish = (p?.seen ?? 0) % 2 === 0;
+  // A look-alike check (just the word) when he wasn't sure last time, and as the last step before
+  // a word counts as learned.
+  // (Not for words that are the same in English, like el taxi: there's nothing to mix up.)
+  const sameInEnglish = stripArticle(card.word).toLowerCase() === card.en.replace(/^(the|a|an|to)\s+/i, '').toLowerCase();
+  if (p && (p.unsure || (p.box === LEARNED_BOX - 1 && !p.alikeDone && !sameInEnglish))) return buildQuestion(card, 'lookalike', allCards(sp), rand, undefined, alikes, toEnglish);
+  // Otherwise a sentence it hasn't been asked with yet (the card's own first). Never a repeat:
+  // with no fresh sentence left, it's a word-only question instead.
+  const fresh = freshContexts(card, sp);
+  if (!fresh.length) return buildQuestion(card, 'lookalike', allCards(sp), rand, undefined, alikes, toEnglish);
+  const own = fresh.find((c) => c.es === card.es);
+  const context = !p || p.seen === 0 ? own ?? fresh[0] : fresh[0];
   return buildQuestion(card, modeFor(p), allCards(sp), rand, context);
 }
 
@@ -323,7 +437,14 @@ export function streak(sp: SpanishState, now = Date.now()): number {
  * where it is instead of moving it up. So does a right answer before the card
  * was due (extra practice): it doesn't jump ahead, but a miss still sends it back.
  */
-export function answer(sp: SpanishState, cardId: string, correct: boolean, now = Date.now(), hinted = false): SpanishState {
+export function answer(
+  sp: SpanishState,
+  cardId: string,
+  correct: boolean,
+  now = Date.now(),
+  hinted = false,
+  asked: { mode?: Mode; sentence?: string } = {}
+): SpanishState {
   const prev = sp.progress[cardId] ?? { box: 0, due: now, seen: 0, correct: 0, last: 0 };
   // Early = before it was due. In the learning steps (minutes apart), half the wait is enough;
   // a learned word (days apart) has to wait until it's due to move up.
@@ -337,12 +458,35 @@ export function answer(sp: SpanishState, cardId: string, correct: boolean, now =
     correct: prev.correct + (correct && !hinted ? 1 : 0),
     last: now
   };
+  // Any answer clears "not sure" (a miss sends the word back to relearn, and the look-alike check
+  // comes round again before it's learned). Passing the check counts until the next miss.
+  const lookalike = asked.mode === 'lookalike';
+  if (correct && ((lookalike && !hinted) || (!lookalike && prev.alikeDone))) next.alikeDone = true;
+  const s = asked.sentence ? normSentence(asked.sentence) : '';
+  const used = sp.usedSentences ?? [];
   return {
     ...sp,
     progress: { ...sp.progress, [cardId]: next },
     recent: [...sp.recent, correct && !hinted].slice(-30),
-    daily: countDay(sp, now)
+    daily: countDay(sp, now),
+    usedSentences: s && !used.includes(s) ? [...used, s].slice(-5000) : used
   };
+}
+
+/**
+ * "Not sure" after a right answer: it doesn't move up yet. It comes back in a couple of minutes
+ * as just the word, with look-alike options, and moves up from there if he gets it.
+ */
+export function markUnsure(sp: SpanishState, cardId: string, before: CardProgress | undefined, now = Date.now()): SpanishState {
+  const cur = sp.progress[cardId];
+  if (!cur) return sp;
+  const box = Math.max(1, before?.box ?? 0);
+  return { ...sp, progress: { ...sp.progress, [cardId]: { ...cur, box, due: now + INTERVALS[1], unsure: true, alikeDone: undefined } } };
+}
+
+/** Undo "Not sure": put the word back the way the answer left it. */
+export function unmarkUnsure(sp: SpanishState, cardId: string, after: CardProgress): SpanishState {
+  return { ...sp, progress: { ...sp.progress, [cardId]: after } };
 }
 
 // ───────── Confident / Skip ─────────
@@ -391,7 +535,8 @@ export function wordProgress(before: CardProgress | undefined, after: CardProgre
   if (after.box > before.box) {
     if (after.box === LEARNED_BOX) return { box: after.box, tone: 'learned', text: `Learned! Next review ${when}.` };
     if (after.box > LEARNED_BOX) return { box: after.box, tone: 'learned', text: `Stronger. Next review ${when}.` };
-    return { box: after.box, tone: 'up', text: `Learning: ${steps}. Next ${when}.` };
+    const check = after.box === LEARNED_BOX - 1 && !after.alikeDone ? ' Next time: just the word, with look-alike choices.' : '';
+    return { box: after.box, tone: 'up', text: `Learning: ${steps}. Next ${when}.${check}` };
   }
   if (hinted) return { box: after.box, tone: 'same', text: `Right with the hint, so it stays at this step. Next ${when}.` };
   return { box: after.box, tone: 'same', text: `Right! It's ahead of schedule, so it stays at this step. Next ${when}.` };
@@ -433,15 +578,17 @@ export function cleanNewCards(raw: unknown, sp: SpanishState): SpanishCard[] {
     };
     if (!card.word || !card.en || !card.es || !card.sentenceEn) return;
     if (known.has(card.word.toLowerCase())) return;
+    if ((sp.usedSentences ?? []).includes(normSentence(card.es))) return; // a sentence he's already had
     known.add(card.word.toLowerCase());
     out.push(card);
   });
   return out;
 }
 
-/** Extra sentences per card. Keeps only ones that really contain the word; max 4 per card. */
+/** Extra sentences per card. Keeps only ones that really contain the word and that he hasn't had. */
 export function cleanContexts(raw: unknown, sp: SpanishState): Record<string, Context[]> {
   const byWord = new Map(allCards(sp).map((c) => [c.word.toLowerCase(), c]));
+  const used = new Set(sp.usedSentences ?? []);
   const out: Record<string, Context[]> = { ...sp.contexts };
   if (!Array.isArray(raw)) return out;
   for (const r of raw) {
@@ -454,10 +601,36 @@ export function cleanContexts(raw: unknown, sp: SpanishState): Record<string, Co
       if (!s || typeof s !== 'object') continue;
       const es = str(s as Record<string, unknown>, 'es', 160);
       const en = str(s as Record<string, unknown>, 'en', 180);
-      if (!es || !en || !findHighlight(es, card.word) || es === card.es || list.some((x) => x.es === es)) continue;
+      const n = normSentence(es);
+      if (!es || !en || !findHighlight(es, card.word) || n === normSentence(card.es) || used.has(n) || list.some((x) => normSentence(x.es) === n)) continue;
       list.push({ es, en });
     }
-    out[card.id] = list.slice(-4);
+    // Keep the ones not used yet (used ones never come back anyway).
+    out[card.id] = list.filter((x) => !used.has(normSentence(x.es))).slice(-8);
+  }
+  return out;
+}
+
+/** Look-alike words from Claude: real words that look like the card's word but mean something else. */
+export function cleanLookalikes(raw: unknown, sp: SpanishState): Record<string, Context[]> {
+  const byWord = new Map(allCards(sp).map((c) => [c.word.toLowerCase(), c]));
+  const out: Record<string, Context[]> = { ...(sp.lookalikes ?? {}) };
+  if (!Array.isArray(raw)) return out;
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue;
+    const o = r as Record<string, unknown>;
+    const card = byWord.get(str(o, 'word', 40).toLowerCase());
+    if (!card || !Array.isArray(o.lookalikes)) continue;
+    const list: Context[] = [];
+    for (const x of o.lookalikes as unknown[]) {
+      if (!x || typeof x !== 'object') continue;
+      const es = str(x as Record<string, unknown>, 'es', 40);
+      const en = str(x as Record<string, unknown>, 'en', 60);
+      if (!es || !en || fold(es) === fold(card.word) || meaningsOverlap(en, card.en) || sameUse(es, card.word)) continue;
+      if (list.some((l) => fold(l.es) === fold(es) || meaningsOverlap(l.en, en))) continue;
+      list.push({ es, en });
+    }
+    out[card.id] = list.slice(0, 5);
   }
   return out;
 }

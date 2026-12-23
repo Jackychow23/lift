@@ -581,6 +581,7 @@ export const EXERCISES: Exercise[] = [
     repRange: [8, 12],
     start: 0,
     holdSeconds: 5,
+    onTheWay: true,
     images: img('chin_tuck', 'svg'),
     steps: [
       'Stand or sit tall, eyes level.',

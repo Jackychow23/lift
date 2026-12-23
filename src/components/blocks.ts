@@ -1,4 +1,4 @@
-import { STATION_LABEL, sharedStation, type Station } from '../lib/planner';
+import { STATION_LABEL, onTheWay, sharedStation, type Station } from '../lib/planner';
 import type { BlockKind } from '../lib/types';
 
 export interface BlockView {
@@ -8,6 +8,8 @@ export interface BlockView {
   station: Station;
   /** True when this block starts a new equipment group, so a header is shown above it. */
   newGroup: boolean;
+  /** Header for its group. */
+  label: string;
   /** Only for old-style pairs still in a workout: how to do them. */
   how: string | null;
   posture: boolean;
@@ -19,18 +21,22 @@ export const GROUP_LABEL: Record<Station, string> = { dumbbells: 'Dumbbells & be
 export function describeBlocks(blocks: { kind: BlockKind; ids: string[] }[]): BlockView[] {
   let n = 0;
   let prev: Station | null = null;
+  let prevWay = false;
   return blocks.map((b) => {
     const st = sharedStation(b.ids);
     const many = b.ids.length > 1;
-    const eff: Station = st === null ? 'cable' : st === 'anywhere' ? prev ?? 'anywhere' : st;
-    const newGroup = eff !== prev;
-    prev = eff;
+    const way = b.ids.length > 0 && b.ids.every(onTheWay);
+    const eff: Station = way ? 'anywhere' : st === null ? 'cable' : st === 'anywhere' ? prev ?? 'anywhere' : st;
+    const newGroup = way ? !prevWay : eff !== prev || prevWay;
+    if (!way) prev = eff;
+    prevWay = way;
     n += 1;
     const how = many ? (st !== null ? `One set of each, back and forth${st !== 'anywhere' ? ` · ${STATION_LABEL[st]}` : ''}` : 'Finish one, then the other') : null;
     return {
       tags: b.ids.map((_, k) => (many ? `${n}${String.fromCharCode(97 + k)}` : `${n}`)),
       station: eff,
       newGroup,
+      label: way ? 'On the way in & out' : GROUP_LABEL[eff],
       how,
       posture: b.kind === 'finisher'
     };
