@@ -178,17 +178,80 @@ export function contextsFor(card: SpanishCard, sp: SpanishState): Context[] {
 /** Sentences compare equal regardless of case, accents on capitals, spacing and end punctuation. */
 export const normSentence = (es: string) => es.toLowerCase().replace(/[¿?¡!.,;:]/g, '').replace(/\s+/g, ' ').trim();
 
+// Little words and polite frames that say nothing about the situation, left out when comparing.
+const STOP = new Set(
+  ('el la los las un una unos unas de del al en y o u que por para con sin es son esta estan estoy estas hay muy mas mi mis tu tus su sus se ' +
+    'me te lo le les nos no si ya yo ella ellos este estos ese esa eso como cuando donde favor gracias puede quiero bien cuanto cuesta').split(' ')
+);
+const sigCache = new Map<string, Set<string>>();
+/** The content words of a sentence, roughly stemmed (gire/gira, cuadra/cuadras count as one). */
+function signature(es: string): Set<string> {
+  const hit = sigCache.get(es);
+  if (hit) return hit;
+  const words = es
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOP.has(w))
+    .map((w) => w.replace(/(ar|er|ir|as|es|os|an|en|a|e|o|s)$/, '').slice(0, 6));
+  const out = new Set(words);
+  if (sigCache.size > 20000) sigCache.clear();
+  sigCache.set(es, out);
+  return out;
+}
+
+/**
+ * Two sentences describe the same situation in other words ("Siga derecho y gire a la izquierda"
+ * / "Siga derecho dos cuadras y gire a la izquierda"): most of their content words match, not
+ * counting the word being learned.
+ */
+export function sameSituation(a: string, b: string, word = ''): boolean {
+  return situationOf(a, word)(b);
+}
+
+/** sameSituation with the first sentence worked out once, for checking it against many. */
+function situationOf(a: string, word: string): (b: string | Set<string>) => boolean {
+  const skip = [...signature(word)];
+  const x = [...signature(a)].filter((w) => !skip.includes(w));
+  if (x.length < 2) return () => false;
+  return (b) => {
+    const y = typeof b === 'string' ? signature(b) : b;
+    const ySize = y.size - skip.filter((w) => y.has(w)).length;
+    if (ySize < 2) return false;
+    let shared = 0;
+    for (const w of x) if (y.has(w)) shared++;
+    return shared >= 2 && shared / Math.min(x.length, ySize) >= 0.6;
+  };
+}
+
+/** How far back "same situation" is checked (exact repeats are blocked forever). */
+const SITUATION_WINDOW = 300;
+
 /**
  * Sentences for this card he has never been asked with — for any word, since a sentence he's
- * seen before can give the answer away by memory rather than by knowing the word.
+ * seen before can give the answer away by memory rather than by knowing the word. A sentence that
+ * just rewords a recent one (same situation) counts as seen too.
  */
+const usedMemo = new WeakMap<string[], { all: Set<string>; recent: Set<string>[] }>();
+const ownMemo = new WeakMap<object, Map<string, string>>();
 export function freshContexts(card: SpanishCard, sp: SpanishState): Context[] {
-  const used = new Set(sp.usedSentences ?? []);
-  const fresh = contextsFor(card, sp).filter((c) => !used.has(normSentence(c.es)));
+  const list = sp.usedSentences ?? [];
+  let used = usedMemo.get(list);
+  if (!used) usedMemo.set(list, (used = { all: new Set(list), recent: list.slice(-SITUATION_WINDOW).map(signature) }));
+  const { all, recent } = used;
   // Another word's own sentence is kept back until that word has been introduced, so it's still
-  // new when that word's turn comes.
-  const ownerNotMet = new Set(allCards(sp).filter((c) => c.id !== card.id && !sp.progress[c.id]).map((c) => normSentence(c.es)));
-  return fresh.filter((c) => !ownerNotMet.has(normSentence(c.es)));
+  // new when that word's turn comes. (sentence → the card it belongs to, for words not met yet)
+  let notMet = ownMemo.get(sp.progress);
+  if (!notMet) ownMemo.set(sp.progress, (notMet = new Map(allCards(sp).filter((c) => !sp.progress[c.id]).map((c) => [normSentence(c.es), c.id]))));
+  return contextsFor(card, sp).filter((c) => {
+    const n = normSentence(c.es);
+    if (all.has(n)) return false;
+    const owner = notMet!.get(n);
+    if (owner && owner !== card.id) return false;
+    return !recent.some(situationOf(n, card.word));
+  });
 }
 
 /**
@@ -280,6 +343,24 @@ const sameUse = (a: string, b: string) => {
  * Wrong answers. Never the right answer itself (a borrowed sentence can belong to another
  * card), never a card that means the same thing (el cuarto / la habitación), never twice.
  */
+/** What an answer looks like at a glance: a question, a "to …" verb, a "the …" noun, how long. */
+const isQuestion = (s: string) => /[¿?]/.test(s);
+function shapeScore(a: string, b: string): number {
+  const kind = (s: string) => (/^to\s/i.test(s) ? 'verb' : /^(the|a|an|el|la|los|las|un|una)\s/i.test(s) ? 'noun' : 'other');
+  const size = (s: string) => Math.min(3, s.trim().split(/\s+/).length);
+  return (isQuestion(a) === isQuestion(b) ? 4 : 0) + (kind(a) === kind(b) ? 2 : 0) + (size(a) === size(b) ? 1 : 0);
+}
+
+/**
+ * Options never give the answer away by their look: if only some are questions, the question
+ * marks come off all of them (¿cuánto cuesta? next to la cuenta would be a free pick).
+ */
+export function evenOut(options: string[]): string[] {
+  const q = options.filter(isQuestion).length;
+  if (q === 0 || q === options.length) return options;
+  return options.map((o) => o.replace(/[¿¡]/g, '').replace(/\s*[?!.]+\s*$/, '').replace(/\s*[?!]\s*/g, ' ').trim());
+}
+
 function distractors(card: SpanishCard, pool: SpanishCard[], get: (c: SpanishCard) => string, n: number, rand: () => number, correct: string): string[] {
   const norm = (x: string) => x.toLowerCase().replace(/[¿?¡!.,]/g, '').trim();
   const right = norm(correct);
@@ -287,8 +368,14 @@ function distractors(card: SpanishCard, pool: SpanishCard[], get: (c: SpanishCar
   const others = pool.filter((c) => c.id !== card.id && !sameMeaning(c));
   const sameCat = shuffle(others.filter((c) => c.cat === card.cat), rand);
   const rest = shuffle(others.filter((c) => c.cat !== card.cat), rand);
+  // Wrong answers that look like the right one come first (a question for a question, a verb for
+  // a verb), then the same topic. The sort keeps the shuffled order within each.
+  const ranked = [...sameCat, ...rest]
+    .map((c, i) => ({ c, i, s: shapeScore(get(c) ?? '', correct) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.c);
   const out: string[] = [];
-  for (const c of [...sameCat, ...rest]) {
+  for (const c of ranked) {
     const v = get(c);
     if (!v || norm(v) === right || out.some((o) => norm(o) === norm(v))) continue;
     out.push(v);
@@ -339,7 +426,11 @@ export function buildQuestion(
     const contrast = others3.length ? ` Don’t mix up with: ${others3.map((a) => `${a.es} = ${a.en}`).join(' · ')}.` : '';
     correct = toEnglish ? card.en : card.word;
     others = others3.map((a) => (toEnglish ? a.en : a.es));
-    if (others.length < 3) others.push(...distractors(card, pool, (c) => (toEnglish ? c.en : c.word), 3 - others.length, rand, correct).filter((d) => !others.includes(d)));
+    if (others.length < 3) {
+      const low = (x: string) => x.toLowerCase().replace(/[¿?¡!.,]/g, '').trim();
+      const more = distractors(card, pool, (c) => (toEnglish ? c.en : c.word), 6, rand, correct).filter((d) => !others.some((o) => low(o) === low(d)));
+      others.push(...more.slice(0, 3 - others.length));
+    }
     q = {
       card, mode, prompt: toEnglish ? card.word : card.en, promptLang: toEnglish ? 'es' : 'en', highlight: null, support: null,
       question: toEnglish ? 'Just the word: what does it mean?' : 'Just the word: which one is it?', optionsLang: toEnglish ? 'en' : 'es',
@@ -385,8 +476,10 @@ export function buildQuestion(
       explain: `${card.word} = ${card.en}${/[.?!]$/.test(card.en) ? '' : '.'} “${context.es}” means “${maskAnswer(context.en, card)}”.${hook}`
     };
   }
-  const options = shuffle([correct, ...others], rand);
-  return { ...q, options, answerIndex: options.indexOf(correct) };
+  // Look-alikes (from Claude) can differ in shape too: even out the punctuation as a last step.
+  const shown = evenOut([correct, ...others]);
+  const options = shuffle(shown, rand);
+  return { ...q, options, answerIndex: options.indexOf(shown[0]) };
 }
 
 export function nextQuestion(sp: SpanishState, now = Date.now(), recent: string | string[] = [], rand: () => number = Math.random, practice = false): Question | null {
@@ -589,8 +682,11 @@ export function cleanNewCards(raw: unknown, sp: SpanishState): SpanishCard[] {
 export function cleanContexts(raw: unknown, sp: SpanishState): Record<string, Context[]> {
   const byWord = new Map(allCards(sp).map((c) => [c.word.toLowerCase(), c]));
   const used = new Set(sp.usedSentences ?? []);
+  const recent = (sp.usedSentences ?? []).slice(-SITUATION_WINDOW);
   const out: Record<string, Context[]> = { ...sp.contexts };
   if (!Array.isArray(raw)) return out;
+  // Sentences taken in this batch, for any word: no two the same situation.
+  const batch: string[] = [];
   for (const r of raw) {
     if (!r || typeof r !== 'object') continue;
     const o = r as Record<string, unknown>;
@@ -603,6 +699,9 @@ export function cleanContexts(raw: unknown, sp: SpanishState): Record<string, Co
       const en = str(s as Record<string, unknown>, 'en', 180);
       const n = normSentence(es);
       if (!es || !en || !findHighlight(es, card.word) || n === normSentence(card.es) || used.has(n) || list.some((x) => normSentence(x.es) === n)) continue;
+      const alike = (other: string) => sameSituation(n, normSentence(other), card.word);
+      if (recent.some(alike) || batch.some(alike) || list.some((x) => alike(x.es)) || alike(card.es)) continue;
+      batch.push(n);
       list.push({ es, en });
     }
     // Keep the ones not used yet (used ones never come back anyway).

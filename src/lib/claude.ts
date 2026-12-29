@@ -349,7 +349,9 @@ export async function requestContexts(s: AppState, cards: SpanishCard[]): Promis
   const known = allCards(s.spanish).filter((c) => s.spanish.progress[c.id]?.box >= 1).map((c) => c.word);
   const user = `Words he knows so far: ${known.join(', ')}
 
-He never sees the same sentence twice, so he learns each word itself rather than one sentence. For EACH of these words, write 3 new short Spanish sentences, each using it in a different situation from each other and from the sentences he's already had (vary the form where natural — plural, other verb person, question vs statement, before vs after the noun). Keep the rest of each sentence to very common words, ideally ones from the known list. 3–9 words each.
+He never sees the same sentence twice, so he learns each word itself rather than one sentence. For EACH of these words, write 3 new short Spanish sentences. Every sentence must be a different everyday situation: different from each other, from the sentences he's already had for that word, and from the other words' sentences in this list. Spread them across situations like a restaurant, the hotel, the beach, a cenote, shopping, a taxi, plans with friends, the weather, what happened yesterday, asking a stranger. Direction words especially: not every sentence a route ("go straight, then turn left") — also where things are, asking for help, describing a place, a phone call. Vary the form where natural (plural, other verb person, question vs statement). Keep the rest of each sentence to very common words, ideally ones from the known list. 3–9 words each.
+
+Recent sentences for other words (don't reuse these situations): ${(s.spanish.usedSentences ?? []).slice(-20).join(' | ') || 'none yet'}
 ${cards
   .map((c) => {
     const had = [c.es, ...usedFor(c, s.spanish)].slice(-8);

@@ -28,7 +28,7 @@ import {
   station,
   weekInfo
 } from './planner';
-import { answer, buildQuestion, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
+import { answer, buildQuestion, evenOut, sameSituation, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -912,6 +912,58 @@ describe('Spanish cards', () => {
     expect(ctx[card.id].map((c) => c.es)).toEqual(['¿La habitación tiene baño?']);
     expect(freshContexts(card, { ...sp, contexts: ctx }).some((c) => c.es === '¿La habitación tiene baño?')).toBe(true);
     expect(cleanNewCards([{ word: 'grande', en: 'big', es: 'La habitación es grande.', sentence_en: 'The room is big.', level: 1 }], sp)).toHaveLength(0);
+  });
+
+  it('options never give the answer away with question marks', () => {
+    expect(evenOut(['¿cuánto cuesta?', 'la cuenta', 'el cuarto', 'cincuenta'])).toEqual(['cuánto cuesta', 'la cuenta', 'el cuarto', 'cincuenta']);
+    expect(evenOut(['how much is it?', 'the check', 'fifty', 'the room'])).toEqual(['how much is it', 'the check', 'fifty', 'the room']);
+    expect(evenOut(['¿dónde está?', '¿qué hora es?', '¿cuánto cuesta?', '¿puede repetir?'])).toEqual(['¿dónde está?', '¿qué hora es?', '¿cuánto cuesta?', '¿puede repetir?']);
+    // Every card, every kind of question: the options are all questions or none are.
+    const sp = freshState().spanish;
+    const pool = BASE_DECK;
+    let rand = 1;
+    const r = () => ((rand = (rand * 16807) % 2147483647) / 2147483647);
+    for (const card of pool)
+      for (const mode of ['word', 'cloze', 'sentence', 'reverse', 'lookalike'] as const)
+        for (const toEnglish of [true, false]) {
+          const q = buildQuestion(card, mode, pool, r, undefined, lookalikesFor(card, sp), toEnglish);
+          const qs = q.options.filter((o) => /[¿?]/.test(o)).length;
+          expect(qs === 0 || qs === q.options.length, `${card.word} ${mode}: ${q.options.join(' / ')}`).toBe(true);
+          expect(q.options[q.answerIndex]).toBeDefined();
+          expect(new Set(q.options).size, `${card.word} ${mode} ${toEnglish}: ${q.options.join(" / ")}`).toBe(4);
+        }
+  });
+
+  it('a sentence that just rewords a recent one counts as seen (no endless "go straight, then turn left")', () => {
+    expect(sameSituation('siga derecho y luego gire a la izquierda', 'siga derecho dos cuadras y gire a la izquierda', 'la cuadra')).toBe(true);
+    expect(sameSituation('en la esquina gire a la izquierda', 'siga derecho y luego gire a la izquierda', 'la esquina')).toBe(true);
+    expect(sameSituation('la farmacia está a la izquierda', 'el baño está a la izquierda', 'a la izquierda')).toBe(false);
+    expect(sameSituation('quiero una toalla para la playa', 'quiero ir a la playa', 'la toalla')).toBe(false);
+    expect(sameSituation('la cuenta por favor', 'un café por favor', 'la cuenta')).toBe(false);
+    // Deck sentences are almost all their own situations.
+    let alike = 0;
+    for (const a of BASE_DECK) for (const b of BASE_DECK) if (a.id < b.id && sameSituation(normSentence(a.es), normSentence(b.es), a.word)) alike++;
+    expect(alike).toBeLessThanOrEqual(2);
+
+    const sp0 = freshState().spanish;
+    const esquina = BASE_DECK.find((c) => c.word === 'la esquina')!;
+    const izq = BASE_DECK.find((c) => c.word === 'a la izquierda')!;
+    const derecho = BASE_DECK.find((c) => c.word === 'derecho')!;
+    // Claude sends three route sentences in one batch: only the first of the same situation is kept.
+    const ctx = cleanContexts(
+      [
+        { word: 'a la izquierda', sentences: [{ es: 'Siga derecho y luego gire a la izquierda.', en: 'Go straight, then turn left.' }, { es: 'Mi hotel está a la izquierda de la playa.', en: 'My hotel is to the left of the beach.' }] },
+        { word: 'la esquina', sentences: [{ es: 'En la esquina, siga derecho y gire a la izquierda.', en: 'At the corner, go straight and turn left.' }, { es: 'Hay una tienda en la esquina.', en: 'There is a shop on the corner.' }] },
+        { word: 'derecho', sentences: [{ es: 'Siga derecho y gire a la izquierda.', en: 'Go straight and turn left.' }, { es: 'El taxi va derecho al aeropuerto.', en: 'The taxi goes straight to the airport.' }] }
+      ],
+      sp0
+    );
+    expect(ctx[izq.id].map((c) => c.es)).toEqual(['Siga derecho y luego gire a la izquierda.', 'Mi hotel está a la izquierda de la playa.']);
+    expect(ctx[esquina.id].map((c) => c.es)).toEqual(['Hay una tienda en la esquina.']);
+    expect(ctx[derecho.id].map((c) => c.es)).toEqual(['El taxi va derecho al aeropuerto.']);
+    // And once a route sentence has been shown, another word's reworded route sentence is skipped.
+    const sp = { ...sp0, contexts: { [esquina.id]: [{ es: 'En la esquina, gire a la izquierda.', en: 'At the corner, turn left.' }] }, usedSentences: [normSentence('Siga derecho y luego gire a la izquierda.')], progress: { [esquina.id]: { box: 1, due: 0, seen: 1, correct: 1, last: 0 } } };
+    expect(freshContexts(esquina, sp).map((c) => c.es)).not.toContain('En la esquina, gire a la izquierda.');
   });
 
   it('only keeps well-formed stories', () => {
