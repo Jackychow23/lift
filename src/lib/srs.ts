@@ -163,14 +163,27 @@ export function findHighlight(sentence: string, word: string): [string, string, 
   return null;
 }
 
+/**
+ * The word really is used in the sentence, not just part of a name: "Playa del Carmen" is a
+ * place, not "the beach". (A capital letter mid-sentence means a name.)
+ */
+export function usesWord(sentence: string, word: string): boolean {
+  const hl = findHighlight(sentence, word);
+  if (!hl) return false;
+  const first = hl[1].charAt(0);
+  const before = hl[0].replace(/\s+$/, '');
+  const startsSentence = !before || /[¿¡.!?:"“]$/.test(before);
+  return startsSentence || first === first.toLowerCase();
+}
+
 /** Every sentence available for a card: its own, others in the deck that use the word, and Claude's. */
 export function contextsFor(card: SpanishCard, sp: SpanishState): Context[] {
   // Its own sentence, then ones written for it, then other cards' sentences that happen to use it.
   const out: Context[] = [{ es: card.es, en: card.sentenceEn }];
-  for (const c of sp.contexts[card.id] ?? []) if (!out.some((o) => o.es === c.es)) out.push(c);
+  for (const c of sp.contexts[card.id] ?? []) if (!out.some((o) => o.es === c.es) && usesWord(c.es, card.word)) out.push(c);
   for (const c of allCards(sp)) {
     if (c.id === card.id || out.some((o) => o.es === c.es)) continue;
-    if (findHighlight(c.es, card.word)) out.push({ es: c.es, en: c.sentenceEn });
+    if (usesWord(c.es, card.word)) out.push({ es: c.es, en: c.sentenceEn });
   }
   return out;
 }
@@ -311,11 +324,13 @@ export function lookalikesFor(card: SpanishCard, sp: SpanishState, n = 3): Conte
   const taken = (c: Context) =>
     out.some((o) => fold(o.es) === fold(c.es) || meaningsOverlap(o.en, c.en)) || fold(c.es) === fold(card.word) || meaningsOverlap(c.en, card.en) || sameUse(c.es, card.word);
   for (const c of sp.lookalikes?.[card.id] ?? []) if (out.length < n && !taken(c)) out.push(c);
+  // Closest-looking deck words, the same kind first (el tren: el tres? no — la tienda, el tiempo…).
+  const hasArticle = (w: string) => /^(el|la|los|las|un|una)\s/i.test(w);
   const deck = allCards(sp)
     .filter((c) => c.id !== card.id)
     .map((c) => ({ c, d: lookDistance(card.word, c.word) }))
     .filter((x) => x.d <= LOOKS_ALIKE)
-    .sort((a, b) => a.d - b.d);
+    .sort((a, b) => a.d + (hasArticle(a.c.word) === hasArticle(card.word) ? 0 : 0.2) - (b.d + (hasArticle(b.c.word) === hasArticle(card.word) ? 0 : 0.2)));
   for (const { c } of deck) {
     if (out.length >= n) break;
     const alike = { es: c.word, en: c.en };
@@ -339,10 +354,6 @@ const sameUse = (a: string, b: string) => {
   return g !== undefined && g === USE_GROUP.get(b.toLowerCase());
 };
 
-/**
- * Wrong answers. Never the right answer itself (a borrowed sentence can belong to another
- * card), never a card that means the same thing (el cuarto / la habitación), never twice.
- */
 /** What an answer looks like at a glance: a question, a "to …" verb, a "the …" noun, how long. */
 const isQuestion = (s: string) => /[¿?]/.test(s);
 function shapeScore(a: string, b: string): number {
@@ -356,11 +367,18 @@ function shapeScore(a: string, b: string): number {
  * marks come off all of them (¿cuánto cuesta? next to la cuenta would be a free pick).
  */
 export function evenOut(options: string[]): string[] {
-  const q = options.filter(isQuestion).length;
-  if (q === 0 || q === options.length) return options;
+  const mixed = (test: (s: string) => boolean) => {
+    const n = options.filter(test).length;
+    return n > 0 && n < options.length;
+  };
+  if (!mixed(isQuestion) && !mixed((s) => /[¡!]/.test(s))) return options;
   return options.map((o) => o.replace(/[¿¡]/g, '').replace(/\s*[?!.]+\s*$/, '').replace(/\s*[?!]\s*/g, ' ').trim());
 }
 
+/**
+ * Wrong answers. Never the right answer itself (a borrowed sentence can belong to another
+ * card), never a card that means the same thing (el cuarto / la habitación), never twice.
+ */
 function distractors(card: SpanishCard, pool: SpanishCard[], get: (c: SpanishCard) => string, n: number, rand: () => number, correct: string): string[] {
   const norm = (x: string) => x.toLowerCase().replace(/[¿?¡!.,]/g, '').trim();
   const right = norm(correct);
@@ -431,6 +449,15 @@ export function buildQuestion(
       const more = distractors(card, pool, (c) => (toEnglish ? c.en : c.word), 6, rand, correct).filter((d) => !others.some((o) => low(o) === low(d)));
       others.push(...more.slice(0, 3 - others.length));
     }
+    // If only some options have an article ("the train" next to "three"), the article would give
+    // it away: take articles off all of them.
+    const art = toEnglish ? /(^|,\s*)(the|a|an)\s+/gi : /(^|,\s*)(el|la|los|las|un|una)\s+/gi;
+    const hasArt = (o: string) => (toEnglish ? /^(the|a|an)\s/i : /^(el|la|los|las|un|una)\s/i).test(o);
+    const withArt = [correct, ...others].filter(hasArt).length;
+    if (withArt > 0 && withArt < 1 + others.length) {
+      correct = correct.replace(art, '$1');
+      others = others.map((o) => o.replace(art, '$1'));
+    }
     q = {
       card, mode, prompt: toEnglish ? card.word : card.en, promptLang: toEnglish ? 'es' : 'en', highlight: null, support: null,
       question: toEnglish ? 'Just the word: what does it mean?' : 'Just the word: which one is it?', optionsLang: toEnglish ? 'en' : 'es',
@@ -440,7 +467,9 @@ export function buildQuestion(
   } else if (mode === 'cloze' && hl) {
     // Use the form the sentence actually has (with or without article), and match the distractors to it.
     const bare = hl[1].toLowerCase() === stripArticle(card.word).toLowerCase();
-    const form = (c: SpanishCard) => (bare ? stripArticle(c.word) : c.word.replace(PUNCT, ''));
+    const rest = `${hl[0]} … ${hl[2]}`;
+    // A wrong option already in the sentence ("¿Está lejos de ___?" / lejos) is no real choice.
+    const form = (c: SpanishCard) => (findHighlight(rest, c.word) ? '' : bare ? stripArticle(c.word) : c.word.replace(PUNCT, ''));
     const capital = hl[1].charAt(0) !== hl[1].charAt(0).toLowerCase();
     const matchCase = (s: string) => (capital ? s.charAt(0).toUpperCase() + s.slice(1) : s);
     correct = hl[1];
@@ -671,6 +700,7 @@ export function cleanNewCards(raw: unknown, sp: SpanishState): SpanishCard[] {
     };
     if (!card.word || !card.en || !card.es || !card.sentenceEn) return;
     if (known.has(card.word.toLowerCase())) return;
+    if (!usesWord(card.es, card.word)) return; // its sentence has to really use it (for highlighting and blanks)
     if ((sp.usedSentences ?? []).includes(normSentence(card.es))) return; // a sentence he's already had
     known.add(card.word.toLowerCase());
     out.push(card);
@@ -698,7 +728,7 @@ export function cleanContexts(raw: unknown, sp: SpanishState): Record<string, Co
       const es = str(s as Record<string, unknown>, 'es', 160);
       const en = str(s as Record<string, unknown>, 'en', 180);
       const n = normSentence(es);
-      if (!es || !en || !findHighlight(es, card.word) || n === normSentence(card.es) || used.has(n) || list.some((x) => normSentence(x.es) === n)) continue;
+      if (!es || !en || !usesWord(es, card.word) || n === normSentence(card.es) || used.has(n) || list.some((x) => normSentence(x.es) === n)) continue;
       const alike = (other: string) => sameSituation(n, normSentence(other), card.word);
       if (recent.some(alike) || batch.some(alike) || list.some((x) => alike(x.es)) || alike(card.es)) continue;
       batch.push(n);

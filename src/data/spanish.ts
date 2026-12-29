@@ -20,9 +20,9 @@ const ROWS: Row[] = [
   ['el aeropuerto', 'the airport', 'Necesito ir al aeropuerto.', 'I need to go to the airport.', 1, 'places', '“Aero” (air) + “puerto” (port).'],
   ['aquí', 'here', 'Aquí está bien, gracias.', 'Here is fine, thanks.', 1, 'directions', 'Say “a-KEY”: the key is right here.'],
   ['déjeme', 'drop me off, let me', 'Déjeme aquí, por favor.', 'Drop me off here, please.', 1, 'transport', 'From “dejar” (to leave): “leave me here”.'],
-  ['a la derecha', 'to the right', 'El hotel está a la derecha.', 'The hotel is on the right.', 1, 'directions', 'Like “derecho” (straight, a right): the right-hand side.'],
+  ['a la derecha', 'to the right', 'El hotel está a la derecha.', 'The hotel is on the right.', 1, 'directions', 'Think “your rights”: the right-hand side. Careful: derecho (with -o) means straight ahead.'],
   ['a la izquierda', 'to the left', 'El baño está a la izquierda.', 'The bathroom is on the left.', 1, 'directions', 'The longer, clumsier word goes with the clumsier hand: left.'],
-  ['derecho', 'straight ahead', 'Siga derecho dos cuadras.', 'Go straight for two blocks.', 1, 'directions', 'Think “direct”: straight ahead.'],
+  ['derecho', 'straight ahead', 'Siga derecho dos cuadras.', 'Go straight for two blocks.', 1, 'directions', 'Think “direct”: straight ahead. Careful: a la derecha (with -a) means to the right.'],
   ['la cuadra', 'the block', 'El hotel está a una cuadra.', 'The hotel is one block away.', 1, 'directions', 'Think “quadrant”: a city block is a square.'],
   ['la esquina', 'the corner', 'Déjeme en la esquina, por favor.', 'Drop me off at the corner, please.', 1, 'directions'],
   ['cerca', 'near', '¿Hay un cajero cerca?', 'Is there an ATM nearby?', 1, 'directions', 'Same root as “circa” (around): close around you.'],
@@ -34,7 +34,7 @@ const ROWS: Row[] = [
   ['la estación', 'the station', '¿Dónde está la estación del tren?', 'Where is the train station?', 1, 'transport', 'Looks like “station”.'],
   ['el tren', 'the train', 'El tren sale a las nueve.', 'The train leaves at nine.', 1, 'transport', 'Sounds like “train”.'],
   ['sale', 'leaves, departs', '¿A qué hora sale el camión?', 'What time does the bus leave?', 1, 'transport', 'Like “SALIDA” (exit) signs: the bus exits.'],
-  ['llegar', 'to arrive', '¿Cuándo vamos a llegar?', 'When are we going to arrive?', 1, 'transport', 'Picture tired “legs” finally arriving.'],
+  ['llegar', 'to arrive', '¿Cuándo vamos a llegar?', 'When are we going to arrive?', 1, 'transport', 'From Latin “applicare”, bringing a ship in to shore: arriving.'],
 
   // ── Money ──
   ['el precio', 'the price', '¿Cuál es el precio?', "What's the price?", 1, 'money', 'Think “price” and “precious”.'],
@@ -88,7 +88,7 @@ const ROWS: Row[] = [
   ['quiero', 'I want', 'Quiero dos tacos al pastor.', 'I want two al pastor tacos.', 1, 'food', 'From “querer”, same root as “query” and “quest”.'],
   ['me da', 'can I have', 'Me da una cerveza, por favor.', 'Can I have a beer, please?', 1, 'food', 'Literally “you give me”: the usual polite way to order in Mexico.'],
   ['la cerveza', 'the beer', 'Una cerveza bien fría.', 'A really cold beer.', 1, 'food', 'You’ll see it on every beach sign.'],
-  ['el agua', 'water', 'Agua natural, sin hielo.', 'Still water, no ice.', 1, 'food', 'Think “aqua”.'],
+  ['el agua', 'water', 'Agua natural, sin hielo.', 'Room-temperature water, no ice.', 1, 'food', 'Think “aqua”.'],
   ['sin', 'without', 'Sin cebolla, por favor.', 'Without onion, please.', 1, 'food', 'Think French “sans”: without.'],
   ['con', 'with', 'Un taco con todo.', 'A taco with everything.', 1, 'food', 'Think “chili con carne” (with meat).'],
   ['el hielo', 'the ice', '¿El hielo es purificado?', 'Is the ice purified?', 1, 'food'],
@@ -99,7 +99,7 @@ const ROWS: Row[] = [
   ['el pollo', 'chicken', 'Quiero pollo con arroz.', 'I want chicken with rice.', 1, 'food', 'Think “poultry”.'],
   ['el pescado', 'fish (to eat)', 'El pescado está fresco.', 'The fish is fresh.', 1, 'food', 'Think “Pisces”, the fish sign.'],
   ['los mariscos', 'seafood', '¿Tienen mariscos?', 'Do you have seafood?', 1, 'food', 'From “mar” (sea), like “marine”: seafood.'],
-  ['la tortilla', 'the tortilla', '¿La tortilla es de maíz?', 'Is the tortilla corn?', 1, 'food', 'Same word in English.'],
+  ['la tortilla', 'the tortilla', '¿La tortilla es de maíz?', 'Is the tortilla made of corn?', 1, 'food', 'Same word in English.'],
   ['la cena', 'dinner', '¿A qué hora es la cena?', 'What time is dinner?', 1, 'food', 'The Last Supper is “la Última Cena”.'],
 
   // ── The wedding ──
@@ -156,7 +156,7 @@ const ROWS: Row[] = [
   ['¿dónde está?', 'where is?', '¿Dónde está el hotel?', 'Where is the hotel?', 1, 'help', 'Picture asking “Where’s Don? ¿Dónde está Don?”'],
   ['tengo', 'I have', 'Tengo una pregunta.', 'I have a question.', 1, 'help', 'From “tener” (to have), like “tenant” (a holder).'],
   ['hay', 'there is, there are', '¿Hay mesas libres?', 'Are there free tables?', 1, 'help', 'Sounds like “eye”: is there one in sight?'],
-  ['libre', 'free, available', '¿Está libre?', 'Is it free?', 1, 'help', 'Think “liberty”.'],
+  ['libre', 'free, available', '¿Está libre?', 'Is it available?', 1, 'help', 'Think “liberty”.'],
   ['ocupado', 'taken, busy', 'Este lugar está ocupado.', 'This seat is taken.', 1, 'help', 'Looks like “occupied”.'],
   ['el problema', 'the problem', 'No hay problema.', 'No problem.', 1, 'help', 'Looks like “problem”.'],
 
@@ -182,7 +182,8 @@ const slug = (w: string) =>
 
 /**
  * Words that can stand in for each other in everyday use, so they're never wrong answers for
- * each other: "Perdón, voy a pasar" works as well as "Con permiso, voy a pasar".
+ * each other: "Perdón, voy a pasar" works as well as "Con permiso, voy a pasar". Also words
+ * whose English is too close to tell apart (fish is seafood in English).
  */
 export const SAME_USE: string[][] = [
   ['con permiso', 'disculpe', 'perdón', '¿mande?'],
@@ -191,7 +192,8 @@ export const SAME_USE: string[][] = [
   ['bien', 'está bien', 'claro'],
   ['ahora', 'ahorita'],
   ['el cuarto', 'la habitación'],
-  ['quiero', 'me da']
+  ['quiero', 'me da'],
+  ['el pescado', 'los mariscos']
 ];
 
 export const BASE_DECK: SpanishCard[] = ROWS.map(([word, en, es, sentenceEn, level, cat, hook]) => ({

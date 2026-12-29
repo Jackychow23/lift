@@ -28,7 +28,7 @@ import {
   station,
   weekInfo
 } from './planner';
-import { answer, buildQuestion, evenOut, sameSituation, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
+import { answer, buildQuestion, evenOut, usesWord, sameSituation, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -918,6 +918,7 @@ describe('Spanish cards', () => {
     expect(evenOut(['¿cuánto cuesta?', 'la cuenta', 'el cuarto', 'cincuenta'])).toEqual(['cuánto cuesta', 'la cuenta', 'el cuarto', 'cincuenta']);
     expect(evenOut(['how much is it?', 'the check', 'fifty', 'the room'])).toEqual(['how much is it', 'the check', 'fifty', 'the room']);
     expect(evenOut(['¿dónde está?', '¿qué hora es?', '¿cuánto cuesta?', '¿puede repetir?'])).toEqual(['¿dónde está?', '¿qué hora es?', '¿cuánto cuesta?', '¿puede repetir?']);
+    expect(evenOut(['congratulations!', 'now', 'sunscreen', 'downtown'])).toEqual(['congratulations', 'now', 'sunscreen', 'downtown']);
     // Every card, every kind of question: the options are all questions or none are.
     const sp = freshState().spanish;
     const pool = BASE_DECK;
@@ -929,9 +930,29 @@ describe('Spanish cards', () => {
           const q = buildQuestion(card, mode, pool, r, undefined, lookalikesFor(card, sp), toEnglish);
           const qs = q.options.filter((o) => /[¿?]/.test(o)).length;
           expect(qs === 0 || qs === q.options.length, `${card.word} ${mode}: ${q.options.join(' / ')}`).toBe(true);
+          const ex = q.options.filter((o) => /[¡!]/.test(o)).length;
+          expect(ex === 0 || ex === q.options.length, `${card.word} ${mode}: ${q.options.join(' / ')}`).toBe(true);
+          // No option is the only one with an article (el tren next to tres, cien, bien).
+          if (mode === 'lookalike') {
+            const re = toEnglish ? /^(the|a|an)\s/i : /^(el|la|los|las|un|una)\s/i;
+            const art = q.options.filter((o) => re.test(o)).length;
+            expect(art === 0 || art >= 2, `${card.word} ${mode}: ${q.options.join(' / ')}`).toBe(true);
+          }
+          // A wrong option that's already in the sentence is no real choice.
+          if (q.mode === 'cloze' && q.highlight) for (const o of q.options) if (o !== q.options[q.answerIndex]) expect(findHighlight(`${q.highlight[0]} … ${q.highlight[2]}`, o), `${card.word}: ${o}`).toBeNull();
           expect(q.options[q.answerIndex]).toBeDefined();
           expect(new Set(q.options).size, `${card.word} ${mode} ${toEnglish}: ${q.options.join(" / ")}`).toBe(4);
         }
+  });
+
+  it('a word inside a name is not that word (Playa del Carmen is not "the beach")', () => {
+    const sp = freshState().spanish;
+    const playa = BASE_DECK.find((c) => c.word === 'la playa')!;
+    expect(contextsFor(playa, sp).map((c) => c.es)).not.toContain('El camión va a Playa del Carmen.');
+    expect(usesWord('Playa del Carmen es bonita.', 'la playa')).toBe(true); // first word: can't tell, allowed
+    expect(usesWord('Vamos a la playa.', 'la playa')).toBe(true);
+    expect(usesWord('El camión va a Playa del Carmen.', 'la playa')).toBe(false);
+    expect(cleanContexts([{ word: 'la playa', sentences: [{ es: 'Vivo cerca de Playa del Carmen.', en: 'I live near Playa del Carmen.' }] }], sp)[playa.id] ?? []).toHaveLength(0);
   });
 
   it('a sentence that just rewords a recent one counts as seen (no endless "go straight, then turn left")', () => {
