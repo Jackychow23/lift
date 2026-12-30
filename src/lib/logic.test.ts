@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EXERCISE_BY_ID, EXERCISES } from '../data/exercises';
-import { BASE_DECK } from '../data/spanish';
-import { freshState, migrate } from './defaults';
+import { BASE_DECK, NICHE_FOR_NOW } from '../data/spanish';
+import { DEFAULT_SPANISH_FOCUS, freshState, migrate, OLD_SPANISH_FOCUS } from './defaults';
 import {
   alternatives,
   buildBonusPlan,
@@ -33,7 +33,7 @@ import {
   workoutTime
 } from './planner';
 import { sameDay } from './util';
-import { answer, buildQuestion, evenOut, usesWord, sameSituation, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
+import { answer, buildQuestion, contrastQuestion, lessonDue, markLesson, tooAlike, evenOut, usesWord, sameSituation, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
 import { exportJson } from './storage';
@@ -773,7 +773,7 @@ describe('Spanish cards', () => {
   });
 
   it('builds a 4-option question with exactly one right answer', () => {
-    const card = BASE_DECK[0];
+    const card = BASE_DECK.find((c) => c.word === '¿cuánto cuesta?')!;
     const q = buildQuestion(card, 'word', BASE_DECK, () => 0.3);
     expect(q.options).toHaveLength(4);
     expect(new Set(q.options).size).toBe(4);
@@ -798,10 +798,11 @@ describe('Spanish cards', () => {
     expect(new Set(BASE_DECK.map((c) => c.id)).size).toBe(BASE_DECK.length);
   });
 
-  it('starts with trip essentials', () => {
-    const first = BASE_DECK.slice(0, 10).map((c) => c.word);
-    expect(first).toContain('el taxi');
-    expect(first).toContain('¿cuánto cuesta?');
+  it('starts with everyday basics, then trip essentials; niche trip words come last', () => {
+    const order = BASE_DECK.map((c) => c.word);
+    for (const w of ['yo', 'tú', 'usted', 'quisiera', 'qué', 'la almohada']) expect(order.indexOf(w)).toBeLessThan(order.indexOf('el taxi'));
+    expect(order).toContain('la cuenta');
+    for (const w of NICHE_FOR_NOW) expect(BASE_DECK.find((c) => c.word === w)!.level).toBe(3);
   });
 
   it('shows a word in different sentences on later reviews', () => {
@@ -964,6 +965,104 @@ describe('Spanish cards', () => {
     expect(ctx[card.id].map((c) => c.es)).toEqual(['¿La habitación tiene baño?']);
     expect(freshContexts(card, { ...sp, contexts: ctx }).some((c) => c.es === '¿La habitación tiene baño?')).toBe(true);
     expect(cleanNewCards([{ word: 'grande', en: 'big', es: 'La habitación es grande.', sentence_en: 'The room is big.', level: 1 }], sp)).toHaveLength(0);
+  });
+
+  it('look-alikes are introduced one at a time (quisiera waits until quiero is solid)', () => {
+    const byWord = (w: string) => BASE_DECK.find((c) => c.word === w)!;
+    expect(tooAlike(byWord('quiero'), byWord('quisiera'))).toBe(true);
+    expect(tooAlike(byWord('quiero'), byWord('quieres'))).toBe(true);
+    expect(tooAlike(byWord('qué'), byWord('cuál'))).toBe(true);
+    expect(tooAlike(byWord('por qué'), byWord('porque'))).toBe(true);
+    expect(tooAlike(byWord('quiero'), byWord('la almohada'))).toBe(false);
+    // Simulate a couple of weeks of practice: a new word never looks like one still being learned.
+    let sp = freshState().spanish;
+    const t0 = new Date(2026, 11, 1, 20, 0).getTime();
+    let recent: string[] = [];
+    for (let day = 0; day < 14; day++)
+      for (let k = 0; k < 50; k++) {
+        const t = t0 + day * 86_400_000 + k * 20_000;
+        const q = nextQuestion(sp, t, recent, () => 0.4, true)!;
+        if (!sp.progress[q.card.id]) {
+          const learning = Object.entries(sp.progress).filter(([, p]) => p.box >= 1 && p.box < LEARNED_BOX).map(([id]) => BASE_DECK.find((c) => c.id === id)).filter(Boolean);
+          const clash = learning.find((l) => tooAlike(q.card, l!));
+          expect(clash, `${q.card.word} introduced while learning ${clash?.word}`).toBeUndefined();
+        }
+        recent = [...recent, q.card.id].slice(-5);
+        sp = answer(sp, q.card.id, k % 7 !== 6, t, false, { mode: q.mode, sentence: q.context.es });
+      }
+  });
+
+  it('grammar notes: pronouns first, question words once he knows a few', () => {
+    let sp = freshState().spanish;
+    expect(lessonDue(sp)?.id).toBe('pronouns');
+    sp = markLesson(sp, 'pronouns');
+    expect(lessonDue(sp)).toBeNull();
+    for (const w of ['qué', 'quién', 'dónde']) sp = { ...sp, progress: { ...sp.progress, [BASE_DECK.find((c) => c.word === w)!.id]: { box: 3, due: 0, seen: 4, correct: 4, last: 0 } } };
+    expect(lessonDue(sp)?.id).toBe('questions');
+    expect(lessonDue(markLesson(sp, 'questions'))).toBeNull();
+  });
+
+  it('"which form fits?" uses the pronoun in the sentence to decide (only after the note)', () => {
+    const quieres = BASE_DECK.find((c) => c.word === 'quieres')!;
+    const base = freshState().spanish;
+    const ctx = { es: '¿Tú quieres ir a la playa?', en: 'Do you want to go to the beach?' };
+    expect(contrastQuestion(quieres, ctx, base)).toBeNull(); // note not seen yet
+    const sp = markLesson(base, 'pronouns');
+    const q = contrastQuestion(quieres, ctx, sp, () => 0.3)!;
+    expect(q.mode).toBe('cloze');
+    expect(q.options[q.answerIndex]).toBe('quieres');
+    expect(q.options).toHaveLength(4);
+    expect(new Set(q.options).size).toBe(4);
+    expect(q.options.every((o) => ['quiero', 'quieres', 'quiere', 'queremos', 'quieren'].includes(o))).toBe(true);
+    expect(q.explain).toMatch(/tú → quieres/);
+    // No pronoun (several forms would fit), or a pronoun for someone else: no such question.
+    expect(contrastQuestion(quieres, { es: '¿Quieres ir a la playa?', en: 'Do you want to go to the beach?' }, sp)).toBeNull();
+    expect(contrastQuestion(quieres, { es: 'Yo sé que tú quieres ir.', en: 'I know you want to go.' }, sp)).toBeNull();
+    // Question words, after their note: the other question words are the choices.
+    const cuando = BASE_DECK.find((c) => c.word === 'cuándo')!;
+    const qq = contrastQuestion(cuando, { es: cuando.es, en: cuando.sentenceEn }, markLesson(sp, 'questions'), () => 0.3)!;
+    expect(qq.options[qq.answerIndex]).toBe('Cuándo');
+    expect(qq.options.every((o) => ['qué', 'quién', 'cuál', 'cuándo', 'cuánto', 'cómo', 'dónde', 'por qué'].includes(o.toLowerCase()))).toBe(true);
+    // Every pronoun-bearing deck sentence for a verb form makes a sound question.
+    for (const c of BASE_DECK) {
+      const cq = contrastQuestion(c, { es: c.es, en: c.sentenceEn }, markLesson(sp, 'questions'), () => 0.5);
+      if (!cq) continue;
+      expect(new Set(cq.options.map((o) => o.toLowerCase())).size, c.word).toBe(4);
+      expect(cq.options[cq.answerIndex].toLowerCase()).toBe(c.word.replace(/[¿?]/g, ''));
+    }
+  });
+
+  it('re-aims an existing deck at everyday Spanish once', () => {
+    const cenote = BASE_DECK.find((c) => c.word === 'el cenote')!;
+    const ruinas = BASE_DECK.find((c) => c.word === 'las ruinas')!;
+    const taxi = BASE_DECK.find((c) => c.word === 'el taxi')!;
+    const old = {
+      settings: { spanishFocus: OLD_SPANISH_FOCUS },
+      sessions: [],
+      spanish: {
+        progress: { [cenote.id]: { box: 1, due: 0, seen: 2, correct: 1, last: 0 }, [ruinas.id]: { box: 4, due: 9e12, seen: 6, correct: 6, last: 0 }, [taxi.id]: { box: 2, due: 9e12, seen: 2, correct: 2, last: 0 } },
+        extraCards: [],
+        contexts: { [taxi.id]: [{ es: 'Regateo con el taxi.', en: 'I haggle with the taxi.' }] },
+        stories: [{ id: 'a', es: 'x', en: 'x', question: 'q', options: ['a', 'b', 'c', 'd'], answerIndex: 0, gloss: [], createdAt: '' }, { id: 'b', es: 'y', en: 'y', question: 'q', options: ['a', 'b', 'c', 'd'], answerIndex: 0, gloss: [], createdAt: '', seenAt: '2026-12-01' }]
+      }
+    };
+    const m = migrate(old);
+    expect(m.settings.spanishFocus).toBe(DEFAULT_SPANISH_FOCUS);
+    expect(m.spanish.progress[cenote.id]).toMatchObject({ skipped: true, skipReason: 'niche' });
+    expect(m.spanish.progress[ruinas.id].skipped).toBeUndefined(); // learned already: kept
+    expect(m.spanish.progress[taxi.id].skipped).toBeUndefined();
+    expect(m.spanish.contexts[taxi.id]).toHaveLength(1);
+    expect(m.spanish.stories.map((x) => x.id)).toEqual(['b']);
+    expect(m.spanish.refocused).toBe(true);
+    // Once only: bringing a word back sticks, and an edited focus is left alone.
+    const back = setSkipped(m.spanish, cenote.id, false);
+    expect(back.progress[cenote.id].skipReason).toBeUndefined();
+    expect(migrate({ ...m, spanish: back }).spanish.progress[cenote.id].skipped).toBeUndefined();
+    expect(migrate({ ...old, settings: { spanishFocus: 'My own words' } }).settings.spanishFocus).toBe('My own words');
+    // And the next new words are the basics.
+    const next = nextQuestion(markLesson(m.spanish, 'pronouns'), Date.now(), [], () => 0.4, true)!;
+    expect(m.spanish.progress[next.card.id]).toBeUndefined();
+    expect(BASE_DECK.findIndex((c) => c.id === next.card.id)).toBeLessThan(BASE_DECK.findIndex((c) => c.word === '¿cuánto cuesta?'));
   });
 
   it('options never give the answer away with question marks', () => {

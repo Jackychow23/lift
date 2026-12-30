@@ -1,4 +1,5 @@
-import type { AppState, Settings } from './types';
+import { BASE_DECK, NICHE_FOR_NOW } from '../data/spanish';
+import type { AppState, CardProgress, Settings, SpanishState } from './types';
 import { workoutTime } from './util';
 
 export const DEFAULT_ABOUT_ME = `Goal: strength. Training 4 days a week, about 30 minutes each, sometimes a 5th day.
@@ -9,7 +10,10 @@ Keep setup quick: no power rack, no barbells or plates, and I'd rather avoid the
 If a set feels easy I add reps or a set; if it's too hard I lower the weight. I don't rate difficulty.
 I warm up by doing the workout itself at a lighter weight first, so no separate warm-up.`;
 
-export const DEFAULT_SPANISH_FOCUS = `A week in the Cancún–Tulum area for a friend's wedding. I want Spanish that helps me get around: agreeing taxi prices (no meters) and understanding prices in pesos, colectivos and ADO buses, checking in and asking for things at the hotel, ordering and paying at taquerías and restaurants, asking directions, the beach, cenotes and ruins, and simple small talk with people at the wedding. Mexican Spanish.`;
+export const DEFAULT_SPANISH_FOCUS = `Everyday Spanish first, so I can get by on a trip to the Cancún–Tulum area in early February (a friend's wedding) and keep going after it. Priority: the most common words and set phrases — pronouns, the most common verbs in yo/tú/él/usted forms, question words, numbers, time, everyday nouns and adjectives, polite phrases (quisiera, me gustaría, ¿me da…?, ¿puedo…?, ¿tiene…?). Trip words only where they're everyday too: prices, ordering food, directions, the hotel (towel, pillow, blanket). No niche words yet (boats, seasickness, cenotes, snorkeling, ruins). Sentences and stories should cover many everyday situations — home, friends, family, work, food, shopping, the weekend, plans, the weather, travel — not the same few scenes. Mexican Spanish.`;
+
+/** The focus text before the everyday re-aim (switched over automatically if he never edited it). */
+export const OLD_SPANISH_FOCUS = `A week in the Cancún–Tulum area for a friend's wedding. I want Spanish that helps me get around: agreeing taxi prices (no meters) and understanding prices in pesos, colectivos and ADO buses, checking in and asking for things at the hotel, ordering and paying at taquerías and restaurants, asking directions, the beach, cenotes and ruins, and simple small talk with people at the wedding. Mexican Spanish.`;
 
 export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
@@ -51,7 +55,7 @@ export function freshState(): AppState {
     sessions: [],
     posture: [],
     assessment: null,
-    spanish: { progress: {}, extraCards: [], recent: [], contexts: {}, stories: [], daily: {}, usedSentences: [], lookalikes: {} },
+    spanish: { progress: {}, extraCards: [], recent: [], contexts: {}, stories: [], daily: {}, usedSentences: [], lookalikes: {}, lessonsSeen: [], refocused: true },
     claude: { lastError: null, lastSuccess: null },
     notes: []
   };
@@ -72,13 +76,15 @@ export function migrate(raw: unknown): AppState {
     settings: {
       ...base.settings,
       ...(s.settings ?? {}),
+      // The old trip-focused text he never edited switches to the everyday one.
+      ...(s.settings?.spanishFocus === OLD_SPANISH_FOCUS ? { spanishFocus: DEFAULT_SPANISH_FOCUS } : {}),
       equipment: { ...base.settings.equipment, ...(s.settings?.equipment ?? {}) }
     },
     // Workouts finished (tapped Finish) long after their last set are dated at the last set.
     sessions: Array.isArray(s.sessions) ? s.sessions.map((x) => (x.finishedAt ? { ...x, finishedAt: workoutTime(x) } : x)) : [],
     posture: Array.isArray(s.posture) ? s.posture : [],
     notes: Array.isArray(s.notes) ? s.notes : [],
-    spanish: {
+    spanish: refocus({
       progress: s.spanish?.progress ?? {},
       extraCards: preTravel ? [] : s.spanish?.extraCards ?? [],
       recent: s.spanish?.recent ?? [],
@@ -86,10 +92,32 @@ export function migrate(raw: unknown): AppState {
       stories: preTravel ? [] : s.spanish?.stories ?? [],
       daily: s.spanish?.daily ?? {},
       usedSentences: Array.isArray(s.spanish?.usedSentences) ? s.spanish.usedSentences : [],
-      lookalikes: s.spanish?.lookalikes ?? {}
-    },
+      lookalikes: s.spanish?.lookalikes ?? {},
+      lessonsSeen: Array.isArray(s.spanish?.lessonsSeen) ? s.spanish.lessonsSeen : [],
+      refocused: s.spanish?.refocused,
+      extrasSorted: s.spanish?.extrasSorted
+    }),
     claude: { ...base.claude, ...(s.claude ?? {}) }
   };
+}
+
+/**
+ * Once: re-aim the deck at everyday Spanish. Niche trip words he hasn't learned are set aside
+ * (Settings brings any back), and unread stories written for the trip focus (taxi haggling,
+ * spicy tacos) are dropped so new everyday ones replace them. Example sentences stay (they're
+ * still good, and near-repeats are filtered out anyway).
+ */
+function refocus(sp: SpanishState): SpanishState {
+  if (sp.refocused) return sp;
+  const progress: Record<string, CardProgress> = { ...sp.progress };
+  for (const w of NICHE_FOR_NOW) {
+    const card = BASE_DECK.find((c) => c.word === w);
+    if (!card) continue;
+    const p = progress[card.id];
+    if (p && p.box >= 3) continue; // learned already: keep it
+    progress[card.id] = { ...(p ?? { box: 0, due: Date.now(), seen: 0, correct: 0, last: 0 }), skipped: true, skipReason: 'niche' };
+  }
+  return { ...sp, progress, stories: sp.stories.filter((x) => x.seenAt), refocused: true };
 }
 
 /** Sessions before the plan starts pushing the weights. */

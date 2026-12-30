@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import Flashcard from '../components/Flashcard';
+import LessonView from '../components/LessonView';
 import { useOnline } from '../lib/hooks';
-import { stats, streak, todayCount } from '../lib/srs';
+import { lessonsUnlocked, stats, streak, todayCount } from '../lib/srs';
 import { useStore } from '../lib/store';
 
 /** Spanish on its own: open it instead of scrolling, answer a few cards, close it. */
@@ -64,6 +65,20 @@ export default function Spanish() {
         {st.due} due for review
         {!online && st.unseen < 6 ? ' · more words arrive once you’re online' : ''}
       </p>
+
+      {lessonsUnlocked(state.spanish).length > 0 && (
+        <section className="card stack" aria-label="Grammar notes">
+          <span style={{ fontSize: 15, fontWeight: 600 }}>Grammar notes</span>
+          {lessonsUnlocked(state.spanish).map((l) => (
+            <details key={l.id}>
+              <summary className="small" style={{ cursor: 'pointer', fontSize: 15 }}>{l.title}</summary>
+              <div style={{ marginTop: 10 }}>
+                <LessonView lesson={l} />
+              </div>
+            </details>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

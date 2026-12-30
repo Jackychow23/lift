@@ -1,7 +1,8 @@
 import type { SpanishCard } from '../lib/types';
 
-// Starter deck for a week in the Cancún–Tulum area (a wedding): taxis and prices,
-// buses and colectivos, the hotel, ordering and paying, directions, small talk.
+// Starter deck: everyday basics first (pronouns, the most common verbs, question words),
+// then words for a week in the Cancún–Tulum area (a wedding): prices, getting around, the hotel,
+// ordering and paying, directions, small talk. Niche trip words are level 3 and set aside for now.
 // Mexican Spanish where it differs (camión = bus, alberca = pool, ¿mande?, ahorita).
 // Each word sits inside a sentence that contains it, so fill-in-the-blank works.
 // Hooks are memory aids: an English word with the same root, or a quick picture.
@@ -11,12 +12,89 @@ import type { SpanishCard } from '../lib/types';
 type Row = [string, string, string, string, number, string, string?];
 
 const ROWS: Row[] = [
+  // ── The basics first: who's who, the most common verbs, question words, everyday words ──
+  // These come before the trip words. Verb forms come in families (quiero / quieres / quiere);
+  // the app spaces look-alikes apart, so they arrive one at a time.
+  ['yo', 'I', 'Yo pago la cuenta.', "I'll pay the check.", 1, 'pronoun', 'Think of pointing at yourself: “yo!”'],
+  ['tú', 'you (to a friend)', 'Yo bien, ¿y tú?', "I'm good, and you?", 1, 'pronoun', 'The friendly “you”, for friends and people your age. With the accent it’s you; tu without it means your.'],
+  ['usted', 'you (polite)', '¿Usted es de aquí?', 'Are you from here?', 1, 'pronoun', 'The polite “you”: strangers, drivers, waiters, older people. It takes the he/she verb form (usted es, usted quiere).'],
+  ['él', 'he', 'Él es mi hermano.', 'He is my brother.', 1, 'pronoun', 'With the accent it means he; el without it means the.'],
+  ['ella', 'she', 'Ella es mi esposa.', 'She is my wife.', 1, 'pronoun', 'Think of the name Ella: she.'],
+  ['nosotros', 'we', 'Nosotros somos de California.', "We're from California.", 1, 'pronoun', 'Starts with nos (us): we. Nosotras if all women.'],
+  ['ellos', 'they', 'Ellos llegan mañana.', 'They arrive tomorrow.', 1, 'pronoun', 'Él + los: they. Ellas if all women.'],
+  ['ustedes', 'you all', '¿Ustedes quieren algo más?', 'Do you all want anything else?', 1, 'pronoun', 'Usted + es: more than one of you. In Mexico it’s the plural “you” for everyone, friends too.'],
+  ['soy', 'I am', 'Yo soy de Los Ángeles.', "I'm from Los Angeles.", 1, 'verb', 'From ser: who or what you are. Yo soy, tú eres, él es.'],
+  ['eres', 'you are (friend)', '¿Tú eres de aquí?', 'Are you from here?', 1, 'verb', 'From ser. The -s ending goes with tú: eres, quieres, tienes.'],
+  ['es', 'he/she/it is', 'Ella es muy simpática.', 'She is very nice.', 1, 'verb', 'From ser: what someone or something is. Usted es = you are (polite).'],
+  ['estoy', 'I am (where, how)', 'Estoy en el hotel.', "I'm at the hotel.", 1, 'verb', 'From estar: where or how you are right now. Think “stay”: I stay at the hotel.'],
+  ['estás', 'you are (where, how; friend)', '¿Tú estás bien?', 'Are you OK?', 1, 'verb', 'From estar, the tú form: the -s again.'],
+  ['está', 'he/she/it is (where, how)', 'Mi hotel está cerca.', 'My hotel is close.', 1, 'verb', 'From estar: where something is (¿dónde está?) or how it is (está bien).'],
+  ['tienes', 'you have (friend)', '¿Tú tienes cambio?', 'Do you have change?', 1, 'verb', 'From tener: tengo, tienes, tiene. The -s goes with tú.'],
+  ['tiene', 'he/she has, you have (polite)', '¿Tiene agua fría?', 'Do you have cold water?', 1, 'verb', 'From tener. Handy in shops: ¿Tiene…? = Do you have…?'],
+  ['quieres', 'you want (friend)', '¿Tú quieres ir a la playa?', 'Do you want to go to the beach?', 1, 'verb', 'From querer: quiero (I want), quieres (you want).'],
+  ['quiere', 'he/she wants, you want (polite)', 'Ella quiere un té.', 'She wants a tea.', 1, 'verb', 'From querer. Waiters ask ¿Quiere algo más? (the usted form).'],
+  ['quisiera', "I'd like", 'Quisiera un café, por favor.', "I'd like a coffee, please.", 1, 'phrase', 'The polite, softer quiero (same verb, querer). Use it to order and to ask.'],
+  ['me gustaría', 'I would like (to)', 'Me gustaría ver la carta.', "I'd like to see the menu.", 1, 'phrase', 'Literally “it would please me”. Same idea as quisiera.'],
+  ['puedo', 'I can', '¿Puedo ver la habitación?', 'Can I see the room?', 1, 'verb', 'From poder: think “potent” (able). ¿Puedo…? = Can I…?'],
+  ['puedes', 'you can (friend)', '¿Tú puedes venir mañana?', 'Can you come tomorrow?', 1, 'verb', 'From poder, the tú form: the -s again.'],
+  ['puede', 'he/she can, you can (polite)', '¿Me puede ayudar?', 'Can you help me?', 1, 'verb', 'From poder, the usted form: the polite way to ask for help.'],
+  ['voy', "I go, I'm going", 'Mañana voy a nadar.', "Tomorrow I'm going to swim.", 1, 'verb', 'From ir (to go). Voy a + verb = I’m going to do it.'],
+  ['vas', 'you go (friend)', '¿Tú vas a la boda?', 'Are you going to the wedding?', 1, 'verb', 'From ir, the tú form: voy, vas, va.'],
+  ['va', 'he/she/it goes', 'El camión va al centro.', 'The bus goes downtown.', 1, 'verb', 'From ir: voy, vas, va.'],
+  ['vamos', "let's go, we go", '¡Vamos a comer!', "Let's go eat!", 1, 'verb', 'From ir: we go, and also “let’s go!”.'],
+  ['hablo', 'I speak', '¿Hablo muy rápido?', 'Am I talking too fast?', 1, 'verb', 'From hablar. Yo hablo, usted habla.'],
+  ['sé', 'I know', 'No sé dónde está.', "I don't know where it is.", 1, 'verb', 'From saber. With the accent it’s “I know”; se without it is a different little word.'],
+  ['entiendo', 'I understand', 'Ahora entiendo, gracias.', 'Now I understand, thanks.', 1, 'verb', 'Think “intend”: I get what you intend. No entiendo = I don’t understand.'],
+  ['me llamo', 'my name is', 'Hola, me llamo Jacky.', "Hi, my name's Jacky.", 1, 'phrase', 'Literally “I call myself”. ¿Cómo te llamas? = What’s your name?'],
+  ['qué', 'what', '¿Qué es esto?', 'What is this?', 1, 'question', 'With the accent it asks “what?”; que without it means that.'],
+  ['quién', 'who', '¿Quién es él?', 'Who is he?', 1, 'question', 'Think “queen”: who is she?'],
+  ['cuál', 'which', '¿Cuál es tu hotel?', 'Which one is your hotel?', 1, 'question', 'Same root as “quality” (what kind): which one?'],
+  ['cuándo', 'when', '¿Cuándo es la boda?', 'When is the wedding?', 1, 'question', 'Think “when do…?”: cuán-DO.'],
+  ['cuánto', 'how much', '¿Cuánto es en total?', 'How much is it in total?', 1, 'question', 'Same root as “quantity”: how much? Cuántos = how many.'],
+  ['cómo', 'how', '¿Cómo se dice esto en español?', 'How do you say this in Spanish?', 1, 'question', 'With the accent it asks “how?”; como without it means like or as.'],
+  ['dónde', 'where', '¿Dónde vives?', 'Where do you live?', 1, 'question', 'Think “Don, where are you?”. ¿Dónde está…? = Where is…?'],
+  ['por qué', 'why', '¿Por qué no?', 'Why not?', 1, 'question', 'Literally “for what?”. Written as one word, porque means because.'],
+  ['porque', 'because', 'No voy porque estoy cansado.', "I'm not going because I'm tired.", 1, 'connector', 'One word, no accent: because. Por qué (two words, accent) asks why.'],
+  ['la almohada', 'the pillow', '¿Me trae otra almohada, por favor?', 'Could you bring me another pillow, please?', 1, 'home', 'Think “all my head”: al-mo-HA-da holds your head.'],
+  ['la cobija', 'the blanket', 'Tengo frío, ¿hay otra cobija?', "I'm cold, is there another blanket?", 1, 'home', 'The Mexican word (manta in Spain). Think “cover”: it covers you.'],
+  ['el día', 'the day', 'Que tengas un buen día.', 'Have a good day.', 1, 'time', 'Think “daily”. It ends in -a but it’s el día.'],
+  ['la semana', 'the week', 'Estamos aquí una semana.', "We're here for a week.", 1, 'time', 'From the Latin for “seven days”: a week.'],
+  ['el año', 'the year', 'Este año quiero viajar más.', 'This year I want to travel more.', 1, 'time', 'Think “annual”. Keep the ñ: without it, it’s a different (rude) word.'],
+  ['la casa', 'the house, home', 'Mi casa es pequeña.', 'My house is small.', 1, 'home', 'Think of “casa” in English house names: home.'],
+  ['el amigo', 'the friend', 'Él es mi amigo.', 'He is my friend.', 1, 'people', 'Think “amicable”. La amiga for a woman.'],
+  ['el trabajo', 'work, the job', 'Mañana tengo trabajo.', 'I have work tomorrow.', 1, 'everyday', 'Think “travail” (hard work).'],
+  ['la familia', 'the family', 'Mi familia vive en Los Ángeles.', 'My family lives in Los Angeles.', 1, 'people', 'Almost the same as “family”.'],
+  ['el teléfono', 'the phone', 'Mi teléfono no tiene batería.', 'My phone is out of battery.', 1, 'everyday', 'Same root as “telephone”.'],
+  ['también', 'also, too', 'Yo también quiero una cerveza.', 'I want a beer too.', 1, 'connector', 'Tam-BIÉN: think “also good”.'],
+  ['pero', 'but', 'Es bonito, pero caro.', "It's nice, but expensive.", 1, 'connector', 'One r: but. Perro with rr is dog.'],
+  ['muy', 'very', 'El hotel es muy bonito.', 'The hotel is very nice.', 1, 'describe', 'Sounds like “mwee”: very.'],
+  ['mucho', 'a lot, much', 'Me gustó mucho.', 'I liked it a lot.', 1, 'describe', 'Think “much-o”.'],
+  ['un poco', 'a little', 'Hablo un poco de español.', 'I speak a little Spanish.', 1, 'describe', 'Same root as “paucity” (very little).'],
+  ['bueno', 'good', 'El café está bueno.', 'The coffee is good.', 1, 'describe', 'Think “bon” as in bonus. In Mexico, ¿Bueno? is also how people answer the phone.'],
+  ['grande', 'big', 'La habitación es grande.', 'The room is big.', 1, 'describe', 'Think “grand”.'],
+  ['pequeño', 'small', 'Quiero el pequeño, por favor.', 'I want the small one, please.', 1, 'describe', 'Think “peck”: something small.'],
+  ['otro', 'another, other', '¿Me da otro, por favor?', 'Can I have another one, please?', 1, 'describe', 'Think “other”.'],
+  ['algo', 'something', '¿Quieres algo de tomar?', 'Do you want something to drink?', 1, 'everyday', '¿Algo más? = Anything else? You’ll hear it in every shop.'],
+  ['nada', 'nothing', 'No pasa nada.', "It's no problem.", 1, 'everyday', 'Like the English slang “nada”: nothing. No pasa nada = it’s fine.'],
+  ['todo', 'everything, all', 'Todo está bien.', 'Everything is fine.', 1, 'everyday', 'Think “total”.'],
+  ['siempre', 'always', 'Siempre tomo café en la mañana.', 'I always have coffee in the morning.', 1, 'time', 'Think of the Latin “semper” (always), as in Semper Fi.'],
+  ['nunca', 'never', 'Nunca he ido a México.', "I've never been to Mexico.", 1, 'time', 'Think “none”: never.'],
+  ['allá', 'over there', 'El baño está allá.', 'The bathroom is over there.', 1, 'directions', 'Aquí = here, allá = over there.'],
+  ['mal', 'bad, badly', 'Me siento mal.', 'I feel unwell.', 1, 'describe', 'Think “mal-” as in malfunction.'],
+  ['la hora', 'the time, the hour', '¿Qué hora es?', 'What time is it?', 1, 'time', 'Think “hour”.'],
+  ['tomar', 'to drink, to take', 'Hay que tomar el camión.', 'We have to take the bus.', 1, 'verb', 'To take (tomar un taxi), and to drink (tomar agua).'],
+  ['comer', 'to eat', '¿Dónde podemos comer?', 'Where can we eat?', 1, 'verb', 'Think “comestible” (edible).'],
+  ['otra vez', 'again', 'Otra vez, por favor.', 'Again, please.', 1, 'talk', 'Literally “another time”: again.'],
+  ['buenos días', 'good morning', 'Buenos días, ¿cómo está?', 'Good morning, how are you?', 1, 'talk', 'Literally “good days”: the morning greeting.'],
+  ['buenas tardes', 'good afternoon', 'Buenas tardes, señora.', "Good afternoon, ma'am.", 1, 'talk', 'Tarde = afternoon (and late): from noon until dark.'],
+  ['señor', 'sir', 'Gracias, señor.', 'Thank you, sir.', 1, 'talk', 'Think “senior”: sir. Señora = ma’am.'],
+
   // ── Getting around ──
   ['¿cuánto cuesta?', 'how much is it?', '¿Cuánto cuesta ir al centro?', 'How much is it to go downtown?', 1, 'money', 'Think “quantity” + “cost”.'],
   ['el taxi', 'the taxi', '¿Dónde puedo tomar un taxi?', 'Where can I get a taxi?', 1, 'transport', 'Same word in English.'],
   ['hasta', 'up to, as far as', '¿Cuánto cuesta hasta la playa?', 'How much is it to the beach?', 1, 'transport', 'Like “hasta luego” (until later): “hasta la playa” = as far as the beach.'],
   ['el centro', 'downtown', 'Vamos al centro, por favor.', 'Downtown, please.', 1, 'places', 'Think “center”: the town center.'],
-  ['la zona hotelera', 'the hotel zone', 'Mi hotel está en la zona hotelera.', 'My hotel is in the hotel zone.', 1, 'places', '“Zona” = zone, “hotelera” = of hotels.'],
+  ['la zona hotelera', 'the hotel zone', 'Mi hotel está en la zona hotelera.', 'My hotel is in the hotel zone.', 3, 'places', '“Zona” = zone, “hotelera” = of hotels.'],
   ['el aeropuerto', 'the airport', 'Necesito ir al aeropuerto.', 'I need to go to the airport.', 1, 'places', '“Aero” (air) + “puerto” (port).'],
   ['aquí', 'here', 'Aquí está bien, gracias.', 'Here is fine, thanks.', 1, 'directions', 'Say “a-KEY”: the key is right here.'],
   ['déjeme', 'drop me off, let me', 'Déjeme aquí, por favor.', 'Drop me off here, please.', 1, 'transport', 'From “dejar” (to leave): “leave me here”.'],
@@ -28,11 +106,11 @@ const ROWS: Row[] = [
   ['cerca', 'near', '¿Hay un cajero cerca?', 'Is there an ATM nearby?', 1, 'directions', 'Same root as “circa” (around): close around you.'],
   ['lejos', 'far', '¿Está lejos de aquí?', 'Is it far from here?', 1, 'directions', 'Picture tired “legs”: it’s far.'],
   ['la parada', 'the stop', '¿Dónde está la parada del colectivo?', 'Where is the shared van stop?', 1, 'transport', 'From “parar” (to stop): where the bus stops.'],
-  ['el colectivo', 'the shared van', 'El colectivo pasa cada quince minutos.', 'The shared van comes by every fifteen minutes.', 1, 'transport', 'A “collective” van: everyone shares it.'],
+  ['el colectivo', 'the shared van', 'El colectivo pasa cada quince minutos.', 'The shared van comes by every fifteen minutes.', 3, 'transport', 'A “collective” van: everyone shares it.'],
   ['el camión', 'the bus', 'El camión va a Playa del Carmen.', 'The bus goes to Playa del Carmen.', 1, 'transport', 'In Mexico “camión” is a bus (elsewhere it means truck).'],
   ['el boleto', 'the ticket', 'Un boleto para Cancún, por favor.', 'One ticket to Cancún, please.', 1, 'transport', 'Think “ballot”: a slip of paper.'],
   ['la estación', 'the station', '¿Dónde está la estación del tren?', 'Where is the train station?', 1, 'transport', 'Looks like “station”.'],
-  ['el tren', 'the train', 'El tren sale a las nueve.', 'The train leaves at nine.', 1, 'transport', 'Sounds like “train”.'],
+  ['el tren', 'the train', 'El tren sale a las nueve.', 'The train leaves at nine.', 3, 'transport', 'Sounds like “train”.'],
   ['sale', 'leaves, departs', '¿A qué hora sale el camión?', 'What time does the bus leave?', 1, 'transport', 'Like “SALIDA” (exit) signs: the bus exits.'],
   ['llegar', 'to arrive', '¿Cuándo vamos a llegar?', 'When are we going to arrive?', 1, 'transport', 'From Latin “applicare”, bringing a ship in to shore: arriving.'],
 
@@ -76,7 +154,7 @@ const ROWS: Row[] = [
   ['la toalla', 'the towel', '¿Me puede dar otra toalla?', 'Can you give me another towel?', 1, 'hotel', 'Sounds like “towel”.'],
   ['el desayuno', 'breakfast', 'El desayuno es de siete a diez.', 'Breakfast is from seven to ten.', 1, 'food', '“Des” (break) + “ayuno” (fast): break-fast.'],
   ['la salida', 'checkout, exit', '¿A qué hora es la salida?', 'What time is checkout?', 1, 'hotel', 'SALIDA signs mark the exit.'],
-  ['la alberca', 'the pool', '¿Dónde está la alberca?', "Where's the pool?", 1, 'hotel', 'Mexican word for pool (Spain says piscina).'],
+  ['la alberca', 'the pool', '¿Dónde está la alberca?', "Where's the pool?", 3, 'hotel', 'Mexican word for pool (Spain says piscina).'],
   ['el baño', 'the bathroom', '¿Dónde está el baño?', "Where's the bathroom?", 1, 'hotel', 'Think “bath”.'],
   ['la maleta', 'the suitcase', '¿Puedo dejar mi maleta aquí?', 'Can I leave my suitcase here?', 1, 'hotel', 'Same root as “mail”, which first meant a traveling bag.'],
   ['el piso', 'the floor', 'Estamos en el tercer piso.', "We're on the third floor.", 1, 'hotel'],
@@ -98,7 +176,7 @@ const ROWS: Row[] = [
   ['la comida', 'the food', 'La comida está deliciosa.', 'The food is delicious.', 1, 'food', 'From “comer” (to eat), like “comestible”.'],
   ['el pollo', 'chicken', 'Quiero pollo con arroz.', 'I want chicken with rice.', 1, 'food', 'Think “poultry”.'],
   ['el pescado', 'fish (to eat)', 'El pescado está fresco.', 'The fish is fresh.', 1, 'food', 'Think “Pisces”, the fish sign.'],
-  ['los mariscos', 'seafood', '¿Tienen mariscos?', 'Do you have seafood?', 1, 'food', 'From “mar” (sea), like “marine”: seafood.'],
+  ['los mariscos', 'seafood', '¿Tienen mariscos?', 'Do you have seafood?', 3, 'food', 'From “mar” (sea), like “marine”: seafood.'],
   ['la tortilla', 'the tortilla', '¿La tortilla es de maíz?', 'Is the tortilla made of corn?', 1, 'food', 'Same word in English.'],
   ['la cena', 'dinner', '¿A qué hora es la cena?', 'What time is dinner?', 1, 'food', 'The Last Supper is “la Última Cena”.'],
 
@@ -131,8 +209,8 @@ const ROWS: Row[] = [
   // ── Places and the beach ──
   ['la playa', 'the beach', 'Vamos a la playa mañana.', "We're going to the beach tomorrow.", 1, 'places', 'Picture the beach as the place to play.'],
   ['el mar', 'the sea', 'El mar está muy bonito hoy.', 'The sea looks beautiful today.', 1, 'places', 'Think “marine” and “mariner”.'],
-  ['el cenote', 'the natural swimming hole', '¿Cuánto cuesta la entrada al cenote?', 'How much is entry to the swimming hole?', 1, 'places', 'A Maya word for a natural swimming hole.'],
-  ['las ruinas', 'the ruins', 'Las ruinas abren a las ocho.', 'The ruins open at eight.', 1, 'places', 'Looks like “ruins”.'],
+  ['el cenote', 'the natural swimming hole', '¿Cuánto cuesta la entrada al cenote?', 'How much is entry to the swimming hole?', 3, 'places', 'A Maya word for a natural swimming hole.'],
+  ['las ruinas', 'the ruins', 'Las ruinas abren a las ocho.', 'The ruins open at eight.', 3, 'places', 'Looks like “ruins”.'],
   ['la entrada', 'the entrance, the ticket', 'La entrada es por aquí.', 'The entrance is this way.', 1, 'places', 'Think “enter”.'],
   ['abierto', 'open', '¿Está abierto hoy?', 'Is it open today?', 1, 'places', 'Think “aperture”, an opening.'],
   ['cerrado', 'closed', 'El museo está cerrado.', 'The museum is closed.', 1, 'places', 'Sounds a bit like “sealed”: closed.'],
@@ -167,7 +245,7 @@ const ROWS: Row[] = [
   ['tal vez', 'maybe', 'Tal vez mañana.', 'Maybe tomorrow.', 2, 'talk', 'Literally “such a time”.'],
   ['perdón', 'sorry', 'Perdón, fue sin querer.', "Sorry, I didn't mean to.", 2, 'talk', 'Think “pardon”.'],
   ['perdí', 'I lost', 'Perdí mi teléfono.', 'I lost my phone.', 2, 'help', 'From “perder”, like “perdition” (being lost).'],
-  ['el bloqueador', 'sunscreen', 'Se me olvidó el bloqueador.', 'I forgot the sunscreen.', 2, 'places', 'It “blocks” the sun: sunblock.'],
+  ['el bloqueador', 'sunscreen', 'Se me olvidó el bloqueador.', 'I forgot the sunscreen.', 3, 'places', 'It “blocks” the sun: sunblock.'],
   ['me cobra', 'you charge me', '¿Cuánto me cobra hasta el centro?', 'How much will you charge me to downtown?', 2, 'transport', '“Cobrar” = to charge: “¿Cuánto me cobra?” is how you ask a taxi’s price.'],
   ['¿cuánto le debo?', 'how much do I owe you?', 'Perdón, ¿cuánto le debo?', 'Excuse me, how much do I owe you?', 2, 'money', '“Deber” = to owe, like “debt”.']
 ];
@@ -193,8 +271,17 @@ export const SAME_USE: string[][] = [
   ['ahora', 'ahorita'],
   ['el cuarto', 'la habitación'],
   ['quiero', 'me da'],
-  ['el pescado', 'los mariscos']
+  ['el pescado', 'los mariscos'],
+  ['quisiera', 'me gustaría'],
+  // All three are "you" in English ("and you?" could be any of them).
+  ['tú', 'usted', 'ustedes']
 ];
+
+/**
+ * Trip words too specific for now (he wants everyday Spanish first). Not yet learned → set aside
+ * once (Settings → Skipped words brings any back).
+ */
+export const NICHE_FOR_NOW = ['la zona hotelera', 'el colectivo', 'el tren', 'el cenote', 'las ruinas', 'el bloqueador', 'los mariscos', 'la alberca'];
 
 export const BASE_DECK: SpanishCard[] = ROWS.map(([word, en, es, sentenceEn, level, cat, hook]) => ({
   id: `w-${slug(word)}`,

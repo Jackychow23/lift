@@ -232,6 +232,8 @@ export interface CardProgress {
   unsure?: boolean;
   /** Passed the look-alike check since it was last missed (it's the last step before "learned"). */
   alikeDone?: boolean;
+  /** Skipped by the app as too specific for now (vs. "Skip" tapped by him). */
+  skipReason?: 'niche';
 }
 
 export interface SpanishState {
@@ -249,6 +251,12 @@ export interface SpanishState {
   usedSentences: string[];
   /** Real Spanish words that look like each card's word, with their meanings (written by Claude). */
   lookalikes: Record<string, Context[]>;
+  /** Grammar notes he's been shown (pronouns, questions). */
+  lessonsSeen: string[];
+  /** Set once the deck was re-aimed at everyday Spanish (niche trip words set aside). */
+  refocused?: boolean;
+  /** Set once Claude has sorted his Claude-made words into everyday vs. too specific. */
+  extrasSorted?: boolean;
 }
 
 export interface Assessment {

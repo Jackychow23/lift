@@ -301,6 +301,7 @@ export async function requestCards(s: AppState, count = 20): Promise<SpanishCard
   const targetLevel = Math.max(1, Math.min(5, st.level + (acc !== null && acc > 0.85 ? 1 : 0)));
   const user = `He has ${st.seen} words in rotation, ${st.mastered} well learned. Recent accuracy: ${acc === null ? 'not enough data' : Math.round(acc * 100) + '%'}.
 Aim new cards at level ${targetLevel} (1 = very first words, 2 = simple past/near future, 3 = everyday conversation).
+Choose from the most frequent Spanish words and set phrases he doesn't have yet (roughly the top 1,500 in everyday speech): pronouns, common verbs in yo/tú/él-usted forms, question words, time, numbers, everyday nouns and adjectives, connectors, polite phrases. Never niche or activity-specific words (boats, seasickness, snorkeling, cenotes, ruins). Don't add two look-alike words in one batch (e.g. quiero and quisiera); he learns those one at a time.
 Words he finds hard: ${weak.join(', ') || 'none yet'}. Include a few cards that reuse those words in new sentences, with a different target word. Give every card a memory hook.
 Words he already has (do not repeat as targets): ${known.join(', ')}
 
@@ -349,7 +350,7 @@ export async function requestContexts(s: AppState, cards: SpanishCard[]): Promis
   const known = allCards(s.spanish).filter((c) => s.spanish.progress[c.id]?.box >= 1).map((c) => c.word);
   const user = `Words he knows so far: ${known.join(', ')}
 
-He never sees the same sentence twice, so he learns each word itself rather than one sentence. For EACH of these words, write 3 new short Spanish sentences. Every sentence must be a different everyday situation: different from each other, from the sentences he's already had for that word, and from the other words' sentences in this list. Spread them across situations like a restaurant, the hotel, the beach, a cenote, shopping, a taxi, plans with friends, the weather, what happened yesterday, asking a stranger. Direction words especially: not every sentence a route ("go straight, then turn left") — also where things are, asking for help, describing a place, a phone call. Vary the form where natural (plural, other verb person, question vs statement). Keep the rest of each sentence to very common words, ideally ones from the known list. 3–9 words each.
+He never sees the same sentence twice, so he learns each word itself rather than one sentence. For EACH of these words, write 3 new short Spanish sentences. Every sentence must be a different everyday situation: different from each other, from the sentences he's already had for that word, and from the other words' sentences in this list. Spread them across everyday situations like home, friends, family, work, food, shopping, the weekend, plans, the weather, what happened yesterday, a phone call, travel. Direction words especially: not every sentence a route ("go straight, then turn left") — also where things are, asking for help, describing a place, a phone call. Vary the form where natural (plural, other verb person, question vs statement). Keep the rest of each sentence to very common words, ideally ones from the known list. 3–9 words each.
 
 Recent sentences for other words (don't reuse these situations): ${(s.spanish.usedSentences ?? []).slice(-20).join(' | ') || 'none yet'}
 ${cards
@@ -401,7 +402,7 @@ Answer with add_sentences.`;
  */
 export async function requestLookalikes(s: AppState, cards: SpanishCard[]): Promise<Record<string, Context[]>> {
   if (!cards.length) return s.spanish.lookalikes;
-  const user = `For EACH word below, give 3 or 4 real, common Spanish words or short phrases that LOOK or SOUND similar (similar spelling, same start or ending, one or two letters different) but mean something clearly different — the ones a beginner could mix up when only half remembering. Not synonyms, not related words with the same meaning, not other forms of the same word. Prefer words a traveller might also meet. Give each with a short English meaning (no Spanish in the English). Match the form: with an article if the word has one.
+  const user = `For EACH word below, give 3 or 4 real, common Spanish words or short phrases that LOOK or SOUND similar (similar spelling, same start or ending, one or two letters different) but mean something clearly different — the ones a beginner could mix up when only half remembering. Not synonyms, not related words with the same meaning, not other forms of the same word. Prefer common everyday words. Give each with a short English meaning (no Spanish in the English). Match the form: with an article if the word has one.
 ${cards.map((c) => `- ${c.word} (${c.en})`).join('\n')}
 
 Example: la toalla (the towel) → la talla (the size), la tabla (the board), la tela (the fabric).
@@ -444,6 +445,35 @@ Answer with add_lookalikes.`;
   return out;
 }
 
+/**
+ * Once, after the re-aim at everyday Spanish: which of his Claude-made words (not yet learned)
+ * are too specific for now (seasickness, snorkel). Returns their card ids.
+ */
+export async function requestNicheSort(s: AppState, cards: SpanishCard[]): Promise<string[]> {
+  if (!cards.length) return [];
+  const user = `He now wants everyday Spanish first (see his focus above). Below are words in his deck he hasn't learned yet. List the ones that are too specific for now: tied to a particular activity or niche (boats, seasickness, snorkeling, cenotes, ruins, sunscreen, tours, tickets for attractions…). Keep anything common in everyday speech, polite phrases, prices, numbers, time, food ordering basics, directions and hotel basics (towel, pillow, blanket).
+${cards.map((c) => `- ${c.word} (${c.en})`).join('\n')}
+
+Answer with set_aside: the exact words to set aside (can be empty).`;
+  const resp = await callClaude(s.settings, {
+    max_tokens: 2000,
+    system: spanishSystem(s.settings),
+    tools: [
+      {
+        name: 'set_aside',
+        description: 'Words too specific for now.',
+        input_schema: { type: 'object', required: ['words'], properties: { words: { type: 'array', items: { type: 'string' } } } }
+      }
+    ],
+    tool_choice: { type: 'tool', name: 'set_aside' },
+    messages: [{ role: 'user', content: user }]
+  });
+  const words = toolInput<{ words: unknown }>(resp, 'set_aside').words;
+  if (!Array.isArray(words)) return [];
+  const byWord = new Map(cards.map((c) => [c.word.toLowerCase(), c.id]));
+  return words.map((w) => byWord.get(String(w).trim().toLowerCase())).filter((id): id is string => !!id);
+}
+
 /** Short readings built mostly from words he knows — comprehensible input between sets. */
 export async function requestStories(s: AppState, count = 6): Promise<Story[]> {
   const known = allCards(s.spanish).filter((c) => s.spanish.progress[c.id]?.box >= 1).map((c) => c.word);
@@ -454,7 +484,7 @@ Write ${count} mini-stories with add_stories. Each:
 - 2–3 short sentences in Spanish (Mexican Spanish), present tense unless he clearly knows past forms. About 90% of the words should be from his list or very common words (el, la, y, es, está, en, con, a, de, muy, no, sí, mi, tu, un, una, hoy).
 - At most 2 words he doesn't know yet; list them in new_words with English.
 - One comprehension question IN ENGLISH about the story with 4 short options, exactly one correct, the wrong ones plausible.
-- Situations from his focus above (e.g. agreeing a taxi price, ordering at a taquería, checking into a hotel, asking for directions, chatting at a wedding). Vary the situations and the people (a taxi driver, a waiter, a hotel clerk, a guest…). Write him as "tú" or tell it about other people.
+- Everyday situations, a different one each story: home, friends, family, work, food, shopping, the weekend, plans, the weather, a trip. Don't repeat the scenes of earlier stories (no more haggling over taxi prices or ordering tacos without chile). Vary the people. Write him as "tú" or tell it about other people.
 - "en" is a natural English translation of the whole story.`;
   const resp = await callClaude(s.settings, {
     max_tokens: 8000,

@@ -251,7 +251,7 @@ export default function SettingsScreen() {
           <textarea className="input" style={{ minHeight: 120 }} value={s.spanishFocus} onChange={(e) => set({ spanishFocus: e.target.value })} />
         </label>
         <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>Claude reads this when it writes new words, example sentences and mini-stories. Change it when your plans change.</p>
-        <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => set({ spanishFocus: DEFAULT_SPANISH_FOCUS })}>Reset to the Tulum trip</button>
+        <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => set({ spanishFocus: DEFAULT_SPANISH_FOCUS })}>Reset to everyday Spanish</button>
         <label className="field">
           <span>Daily goal on the Spanish tab (cards)</span>
           <input
@@ -266,9 +266,37 @@ export default function SettingsScreen() {
           />
         </label>
         {(() => {
-          const skipped = skippedCards(state.spanish);
-          if (!skipped.length) return null;
+          const all = skippedCards(state.spanish);
+          const niche = all.filter((c) => state.spanish.progress[c.id]?.skipReason === 'niche');
+          const skipped = all.filter((c) => state.spanish.progress[c.id]?.skipReason !== 'niche');
           return (
+            <>
+            {niche.length > 0 && (
+              <details>
+                <summary className="small" style={{ cursor: 'pointer' }}>Set aside as too specific for now ({niche.length})</summary>
+                <p className="small" style={{ margin: '8px 0' }}>Trip words that can wait until the basics are solid. Bring back any you want now.</p>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => update((cur) => ({ ...cur, spanish: niche.reduce((sp, c) => setSkipped(sp, c.id, false), cur.spanish) }))}
+                >
+                  Bring all back
+                </button>
+                <div className="list" style={{ background: 'var(--bg)', marginTop: 8 }}>
+                  {niche.map((c) => (
+                    <div key={c.id} className="list-row" style={{ cursor: 'default' }}>
+                      <span className="grow">
+                        <span lang="es" style={{ fontWeight: 600 }}>{c.word}</span> <span className="small">{c.en}</span>
+                      </span>
+                      <button type="button" className="btn ghost" onClick={() => update((cur) => ({ ...cur, spanish: setSkipped(cur.spanish, c.id, false) }))}>
+                        Bring back
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+            {skipped.length > 0 && (
             <details>
               <summary className="small" style={{ cursor: 'pointer' }}>Skipped words ({skipped.length})</summary>
               <div className="list" style={{ background: 'var(--bg)', marginTop: 8 }}>
@@ -284,6 +312,8 @@ export default function SettingsScreen() {
                 ))}
               </div>
             </details>
+            )}
+            </>
           );
         })()}
         <div className="between" style={{ gap: 10 }}>

@@ -3,6 +3,7 @@
 // sentences, and the task moves between "what does it mean", fill-in-the-blank,
 // "what does the sentence mean" and "say it in Spanish". Every few cards a short
 // story (written by Claude, stored for offline) gives real reading practice.
+import { FORM_FAMILIES, LESSONS, PERSON_OF, QUESTION_WORDS, type Lesson } from '../data/grammar';
 import { BASE_DECK, SAME_USE } from '../data/spanish';
 import type { CardProgress, Context, SpanishCard, SpanishState, Story } from './types';
 import { addDays, isoDate, shuffle } from './util';
@@ -109,10 +110,15 @@ export function pickCard(sp: SpanishState, now = Date.now(), recent: string | st
   const waitForNew = justIntroduced && somethingElse;
   // Next new word: lowest level first, preferring a different topic from the cards just shown,
   // so similar words (taxi, colectivo, camión) don't arrive back to back.
-  const nextFresh = () => {
-    const lvl = fresh[0].level;
+  // A new word never looks like one still being learned (quisiera waits until quiero is solid;
+  // qué, quién and cuál come one at a time): similar words learned together interfere.
+  const inLearning = seen.filter(([, p]) => p.box < LEARNED_BOX).map(([id]) => byId.get(id)!);
+  const nextFresh = (): SpanishCard | null => {
+    const ok = fresh.filter((c) => !inLearning.some((l) => tooAlike(c, l)));
+    if (!ok.length) return null;
+    const lvl = ok[0].level;
     const recentCats = new Set(shown.slice(-4).map((id) => byId.get(id)?.cat));
-    return fresh.find((c) => c.level === lvl && !recentCats.has(c.cat)) ?? fresh[0];
+    return ok.find((c) => c.level === lvl && !recentCats.has(c.cat)) ?? ok[0];
   };
 
   const due = seen.filter(([, p]) => p.due <= now).sort((a, b) => a[1].due - b[1].due);
@@ -122,7 +128,10 @@ export function pickCard(sp: SpanishState, now = Date.now(), recent: string | st
   const learning = seen.filter(([, p]) => p.box < LEARNED_BOX);
   const acc = recentAccuracy(sp);
   const cap = Math.min(MAX_LEARNING, learningCap(sp) + (practice && (acc === null || acc >= 0.65) ? 3 : 0));
-  if (fresh.length && learning.length < cap && !waitForNew) return nextFresh();
+  if (fresh.length && learning.length < cap && !waitForNew) {
+    const n = nextFresh();
+    if (n) return n;
+  }
 
   // Only recently shown cards are due: show one anyway rather than nothing.
   if (due.length) return byId.get(due[0][0])!;
@@ -133,7 +142,91 @@ export function pickCard(sp: SpanishState, now = Date.now(), recent: string | st
   if (drill.length) return byId.get(drill[0][0])!;
   const anySeen = seen.filter(([id]) => !avoid.has(id)).sort(byLast);
   if (anySeen.length) return byId.get(anySeen[0][0])!;
-  return (fresh.length ? nextFresh() : null) ?? cards.find((c) => !avoid.has(c.id)) ?? cards[0] ?? null;
+  return (fresh.length ? nextFresh() ?? fresh[0] : null) ?? cards.find((c) => !avoid.has(c.id)) ?? cards[0] ?? null;
+}
+
+const FAMILY_OF = new Map(Object.entries(FORM_FAMILIES).flatMap(([verb, forms]) => forms.map((f) => [f, verb] as const)));
+const bareWord = (w: string) => stripArticle(w).toLowerCase();
+const isQuestionWord = (w: string) => QUESTION_WORDS.includes(bareWord(w)) || bareWord(w) === 'porque';
+
+/** Too alike to learn at the same time: forms of one verb, question words, or near-identical spellings. */
+export function tooAlike(a: SpanishCard, b: SpanishCard): boolean {
+  if (a.id === b.id) return false;
+  const fa = FAMILY_OF.get(bareWord(a.word));
+  if (fa && fa === FAMILY_OF.get(bareWord(b.word))) return true;
+  if (isQuestionWord(a.word) && isQuestionWord(b.word)) return true;
+  return lookDistance(a.word, b.word) <= 0.45;
+}
+
+// ───────── grammar notes ─────────
+
+/** The grammar note to show now, if any: pronouns first; question words once he knows a few. */
+export function lessonDue(sp: SpanishState): Lesson | null {
+  const seen = new Set(sp.lessonsSeen ?? []);
+  const byId = new Map(LESSONS.map((l) => [l.id, l]));
+  if (!seen.has('pronouns')) return byId.get('pronouns')!;
+  const knownQs = allCards(sp).filter((c) => QUESTION_WORDS.includes(bareWord(c.word)) && (sp.progress[c.id]?.box ?? 0) >= LEARNED_BOX).length;
+  if (!seen.has('questions') && knownQs >= 3) return byId.get('questions')!;
+  return null;
+}
+
+export const markLesson = (sp: SpanishState, id: string): SpanishState =>
+  (sp.lessonsSeen ?? []).includes(id) ? sp : { ...sp, lessonsSeen: [...(sp.lessonsSeen ?? []), id] };
+
+/** Notes he can re-read (the ones shown so far). */
+export const lessonsUnlocked = (sp: SpanishState): Lesson[] => LESSONS.filter((l) => (sp.lessonsSeen ?? []).includes(l.id));
+
+const PERSON_LABEL = ['yo', 'tú', 'él/ella/usted', 'nosotros', 'ellos/ustedes'];
+
+/**
+ * "Which form fits?" for a word he knows, once he's had the note: a verb form where the sentence's
+ * pronoun decides (¿Tú ___ ir? → quieres, not quiero or quiere), or a question word with the other
+ * question words as the choices. Null when the sentence can't decide it.
+ */
+export function contrastQuestion(card: SpanishCard, context: Context, sp: SpanishState, rand: () => number = Math.random): Question | null {
+  const seen = new Set(sp.lessonsSeen ?? []);
+  const word = bareWord(card.word);
+  const hl = findHighlight(context.es, card.word);
+  if (!hl) return null;
+  const capital = hl[1].charAt(0) !== hl[1].charAt(0).toLowerCase();
+  const matchCase = (s: string) => (capital ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+  let set: string[];
+  let question: string;
+  let explain: string;
+  const verb = FAMILY_OF.get(word);
+  if (verb && seen.has('pronouns')) {
+    const forms = FORM_FAMILIES[verb];
+    const person = forms.indexOf(word);
+    const words = `${hl[0]} ${hl[2]}`.toLowerCase().match(/\p{L}+/gu) ?? [];
+    const pronouns = words.filter((w) => w in PERSON_OF);
+    // The sentence has to name who (and only that person), or several forms would fit.
+    if (!pronouns.length || pronouns.some((w) => PERSON_OF[w] !== person)) return null;
+    set = forms;
+    question = 'Which form fits? Look at who’s doing it.';
+    explain = `${pronouns[0]} → ${word}. ${forms.map((f, i) => `${PERSON_LABEL[i]} ${f}`).join(' · ')}.`;
+  } else if (QUESTION_WORDS.includes(word) && seen.has('questions')) {
+    set = QUESTION_WORDS;
+    question = 'Which question word fits?';
+    const MEANS = ['what', 'who', 'which', 'when', 'how much', 'how', 'where', 'why'];
+    explain = `${card.word} = ${card.en}. ${QUESTION_WORDS.map((w, i) => `${w} ${MEANS[i]}`).join(' · ')}.`;
+  } else return null;
+  const correct = matchCase(hl[1].toLowerCase() === word ? hl[1] : word);
+  const others = shuffle(set.filter((f) => f !== word), rand).slice(0, 3).map(matchCase);
+  const options = shuffle([correct, ...others], rand);
+  return {
+    card,
+    mode: 'cloze',
+    prompt: context.es,
+    promptLang: 'es',
+    highlight: hl,
+    support: maskAnswer(context.en, card),
+    question,
+    options,
+    optionsLang: 'es',
+    answerIndex: options.indexOf(correct),
+    explain,
+    context
+  };
 }
 
 /** New words start with meaning; later reviews rotate through harder, more varied tasks. */
@@ -528,7 +621,13 @@ export function nextQuestion(sp: SpanishState, now = Date.now(), recent: string 
   if (!fresh.length) return buildQuestion(card, 'lookalike', allCards(sp), rand, undefined, alikes, toEnglish);
   const own = fresh.find((c) => c.es === card.es);
   const context = !p || p.seen === 0 ? own ?? fresh[0] : fresh[0];
-  return buildQuestion(card, modeFor(p), allCards(sp), rand, context);
+  const mode = modeFor(p);
+  // A known verb form or question word: fill-in-the-blank against its own family.
+  if (mode === 'cloze' && p && p.box >= LEARNED_BOX) {
+    const c = contrastQuestion(card, context, sp, rand);
+    if (c) return c;
+  }
+  return buildQuestion(card, mode, allCards(sp), rand, context);
 }
 
 /** Counts one answered card or story toward today (keeps the last 90 days). */
@@ -621,9 +720,9 @@ export function markConfident(sp: SpanishState, cardId: string, now = Date.now()
 }
 
 /** "Skip": already known or not wanted. Never shown again; `false` brings it back where it was. */
-export function setSkipped(sp: SpanishState, cardId: string, skipped = true, now = Date.now()): SpanishState {
+export function setSkipped(sp: SpanishState, cardId: string, skipped = true, now = Date.now(), reason?: 'niche'): SpanishState {
   const prev = sp.progress[cardId] ?? { box: 0, due: now, seen: 0, correct: 0, last: 0 };
-  const next = { ...prev, skipped: skipped || undefined, due: skipped ? prev.due : Math.min(prev.due, now) };
+  const next = { ...prev, skipped: skipped || undefined, skipReason: skipped ? reason : undefined, due: skipped ? prev.due : Math.min(prev.due, now) };
   return { ...sp, progress: { ...sp.progress, [cardId]: next } };
 }
 

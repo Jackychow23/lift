@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { answer, LEARNED_BOX, markConfident, markStory, markUnsure, MAX_BOX, nextQuestion, nextStory, setSkipped, stats, unmarkUnsure, wordProgress, type Question, type WordProgress } from '../lib/srs';
+import { answer, LEARNED_BOX, lessonDue, markConfident, markLesson, markStory, markUnsure, MAX_BOX, nextQuestion, nextStory, setSkipped, stats, unmarkUnsure, wordProgress, type Question, type WordProgress } from '../lib/srs';
+import type { Lesson } from '../data/grammar';
+import LessonView from './LessonView';
 import { useStore } from '../lib/store';
 import SpeakButton from './SpeakButton';
 import type { CardProgress, SpanishState, Story } from '../lib/types';
@@ -8,9 +10,12 @@ import type { CardProgress, SpanishState, Story } from '../lib/types';
 let recentIds: string[] = [];
 let cardsSinceStory = 0;
 
-type Item = { kind: 'card'; q: Question } | { kind: 'story'; story: Story };
+type Item = { kind: 'card'; q: Question } | { kind: 'story'; story: Story } | { kind: 'lesson'; lesson: Lesson };
 
 function pickItem(sp: SpanishState, practice: boolean): Item | null {
+  // A short grammar note when it's time for one (pronouns first; question words once he knows a few).
+  const lesson = lessonDue(sp);
+  if (lesson) return { kind: 'lesson', lesson };
   const story = cardsSinceStory >= 3 ? nextStory(sp) : null;
   if (story) return { kind: 'story', story };
   const q = nextQuestion(sp, Date.now(), recentIds, Math.random, practice);
@@ -76,6 +81,26 @@ export default function Flashcard({ practice = false }: { practice?: boolean }) 
       Next card
     </button>
   );
+
+  if (item.kind === 'lesson') {
+    const l = item.lesson;
+    return (
+      <section className="flash" aria-label="Grammar note">
+        {header('Grammar note')}
+        <p className="sub" style={{ margin: 0, fontWeight: 600 }}>{l.title}</p>
+        <LessonView lesson={l} />
+        <p className="small" style={{ margin: 0 }}>You can read it again any time on the Spanish tab.</p>
+        <button
+          type="button"
+          className="btn"
+          style={{ alignSelf: 'flex-start', borderColor: 'var(--info)', color: 'var(--info)', background: 'none' }}
+          onClick={() => settle((sp) => markLesson(sp, l.id))}
+        >
+          Got it
+        </button>
+      </section>
+    );
+  }
 
   if (item.kind === 'story') {
     const s = item.story;

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { requestCards, requestContexts, requestLookalikes, requestPlan, requestStories } from './claude';
+import { requestCards, requestContexts, requestLookalikes, requestNicheSort, requestPlan, requestStories } from './claude';
 import { budgetSeconds, buildBuiltinPlan, closeStale, estimateSeconds, fillToTime, fitToTime, planMatches, scheduleTarget, startSession, toStraightSets, workoutTime } from './planner';
-import { activeCards, freshContexts, needSentences, stats } from './srs';
+import { activeCards, freshContexts, LEARNED_BOX, needSentences, setSkipped, stats } from './srs';
 import { NoteSetupError, sendNote, unsent } from './notes';
 import { loadState, requestPersistence, saveState } from './storage';
 import type { AppState, Note, Plan } from './types';
@@ -50,6 +50,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const lastAuto = useRef(0);
   const lastCards = useRef(0);
   const lastSentences = useRef(0);
+  const sorting = useRef(false);
+  const lastSort = useRef(0);
   const notesBusy = useRef(false);
   /** token+repo that last failed setup: don't keep retrying it until it changes. */
   const badNoteSetup = useRef<string | null>(null);
@@ -73,6 +75,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const topUpSpanish = useCallback(async () => {
     const s = ref.current;
     if (!s || !s.settings.apiKey || !navigator.onLine) return;
+    // Once: Claude sorts out his Claude-made words that are too specific for now (seasickness…).
+    if (!s.spanish.extrasSorted && !sorting.current && Date.now() - lastSort.current > 10 * 60_000) {
+      sorting.current = true;
+      lastSort.current = Date.now();
+      const todo = s.spanish.extraCards.filter((c) => !s.spanish.progress[c.id]?.skipped && (s.spanish.progress[c.id]?.box ?? 0) < LEARNED_BOX);
+      requestNicheSort(s, todo)
+        .then((ids) =>
+          update((cur) => {
+            let sp = cur.spanish;
+            for (const id of ids) sp = setSkipped(sp, id, true, Date.now(), 'niche');
+            return { ...cur, spanish: { ...sp, extrasSorted: true } };
+          })
+        )
+        .catch(() => {})
+        .finally(() => (sorting.current = false));
+    }
     const now = Date.now();
     // Called after every answer: cheap way out first.
     if (now - lastCards.current < 10 * 60_000 && now - lastSentences.current < 3 * 60_000) return;
