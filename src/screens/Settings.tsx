@@ -152,7 +152,7 @@ export default function SettingsScreen() {
           })}
         </div>
         <p className="small" style={{ margin: 0, lineHeight: 1.5 }}>
-          Upper A and B alternate. A third day in a row is a light day (lighter weights, a few more reps). Miss a day and the next one picks up where you left off; one still left after the last training day shows up as an optional catch-up. Each week starts fresh on Monday, and the bonus day unlocks once the week's workouts are done.
+          Upper A and B take turns, carrying over between weeks (a 3-day week of A B A means next week starts with B). A third day in a row is a light day (lighter weights, a few more reps). Miss a day and the next one picks up where you left off; one still left after the last training day shows up as an optional catch-up. Each week's days start fresh on Monday, and the bonus day unlocks once the week's workouts are done.
         </p>
       </section>
 

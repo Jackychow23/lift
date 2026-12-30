@@ -26,8 +26,13 @@ import {
   sharedStation,
   startSession,
   station,
-  weekInfo
+  weekInfo,
+  closeStale,
+  inTurn,
+  nextInTurn,
+  workoutTime
 } from './planner';
+import { sameDay } from './util';
 import { answer, buildQuestion, evenOut, usesWord, sameSituation, cleanContexts, cleanLookalikes, cleanNewCards, cleanStories, contextsFor, findHighlight, freshContexts, needSentences, LEARNED_BOX, lookalikesFor, markConfident, markUnsure, maskAnswer, nextQuestion, normSentence, pickCard, setSkipped, skippedCards, stats, streak, stripArticle, todayCount, unmarkUnsure, wordProgress } from './srs';
 import type { AppState, Session } from './types';
 import { NoteSetupError, noteIssue, sendNote } from './notes';
@@ -390,9 +395,9 @@ describe('weekly schedule', () => {
     t = scheduleTarget(s, at(3, 7));
     expect([t.slot, t.dayType, t.intensity, t.date]).toEqual([2, 'A', 'heavy', '2026-11-19']);
     s = train(s, at(3));
-    // No training days left this week: next up is Monday's A.
+    // No training days left this week: next up is Monday, and A/B carries on (A B A → B).
     t = scheduleTarget(s, at(3, 20));
-    expect([t.weekOf, t.slot, t.dayType, t.date]).toEqual(['2026-11-23', 0, 'A', '2026-11-23']);
+    expect([t.weekOf, t.slot, t.dayType, t.date]).toEqual(['2026-11-23', 0, 'B', '2026-11-23']);
     // Not the same evening, but Friday offers the missed one as an optional catch-up.
     expect(catchUpTarget(s, at(3, 20))).toBeNull();
     const c = catchUpTarget(s, at(4))!;
@@ -404,6 +409,53 @@ describe('weekly schedule', () => {
     // A new week.
     t = scheduleTarget(s, at(7, 7));
     expect([t.weekOf, t.slot, t.dayType, t.intensity]).toEqual(['2026-11-23', 0, 'A', 'heavy']);
+  });
+
+  it('A and B take turns across weeks, so two 3-day weeks go A B A, B A B', () => {
+    let s = freshState();
+    const types: string[] = [];
+    for (const d of [0, 1, 2, 7, 8, 9, 14]) {
+      types.push(scheduleTarget(s, at(d, 7)).dayType);
+      s = train(s, at(d));
+    }
+    expect(types).toEqual(['A', 'B', 'A', 'B', 'A', 'B', 'A']);
+    // A full 4-day week still ends on B, so the next week starts on A as before.
+    let f = freshState();
+    for (const d of [0, 1, 2, 3]) f = train(f, at(d));
+    expect(scheduleTarget(f, at(7, 7)).dayType).toBe('A');
+    // A bonus repeat doesn't change whose turn it is.
+    const withBonus = { ...s, sessions: [...s.sessions, { ...s.sessions[s.sessions.length - 1], id: 'bonus', bonus: true, dayType: 'B' as const, finishedAt: at(15).toISOString() }] };
+    expect(nextInTurn(withBonus)).toBe('B');
+    // The week strip's upcoming days carry on from the next one.
+    expect([0, 1, 2].map((k) => inTurn('B', k))).toEqual(['B', 'A', 'B']);
+  });
+
+  it('a workout is dated when its sets were done, not when Finish was tapped', () => {
+    // Monday evening workout; Finish tapped Tuesday morning (or never).
+    let s = freshState();
+    const plan = buildBuiltinPlan(s, scheduleTarget(s, at(0, 7)));
+    const mon = startSession(plan);
+    mon.startedAt = at(0, 19).toISOString();
+    mon.exercises.forEach((e) => e.sets.forEach((x, i) => ((x.done = true), (x.doneAt = new Date(at(0, 19).getTime() + i * 180_000).toISOString()))));
+    const lastSet = Math.max(...mon.exercises.flatMap((e) => e.sets.map((x) => Date.parse(x.doneAt!))));
+    expect(sameDay(new Date(workoutTime(mon, at(1, 8).toISOString())!), at(0))).toBe(true);
+    expect(workoutTime(mon, new Date(lastSet + 20 * 60_000).toISOString())).toBe(new Date(lastSet + 20 * 60_000).toISOString());
+    // Already saved with Tuesday's date: loading the app moves it back to Monday.
+    const saved = migrate({ ...s, sessions: [{ ...mon, finishedAt: at(1, 8).toISOString() }] });
+    expect(sameDay(new Date(saved.sessions[0].finishedAt!), at(0))).toBe(true);
+    // Left open: Tuesday the app closes it as Monday's, and Tuesday is B.
+    s = { ...s, plan, active: mon };
+    expect(closeStale(s, at(0, 21).getTime())).toBe(s); // same evening: still open
+    const closed = closeStale(s, at(1, 7).getTime());
+    expect(closed.active).toBeNull();
+    expect(closed.plan).toBeNull();
+    expect(sameDay(new Date(closed.sessions[0].finishedAt!), at(0))).toBe(true);
+    const t = scheduleTarget(closed, at(1, 7));
+    expect([t.dayType, t.date]).toEqual(['B', '2026-11-17']);
+    // Nothing logged and long forgotten: dropped.
+    const empty = startSession(plan);
+    empty.startedAt = at(0, 19).toISOString();
+    expect(closeStale({ ...freshState(), active: empty }, at(1, 7).getTime()).sessions).toHaveLength(0);
   });
 
   it('a full Mon–Thu week ends on B light, then unlocks the bonus', () => {

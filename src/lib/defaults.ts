@@ -1,4 +1,5 @@
 import type { AppState, Settings } from './types';
+import { workoutTime } from './util';
 
 export const DEFAULT_ABOUT_ME = `Goal: strength. Training 4 days a week, about 30 minutes each, sometimes a 5th day.
 Coming back after 2–3 years without regular lifting. Old barbell numbers from back then: deadlift 345×4, bench 155×6, squat 240×4 — not current, just a reference.
@@ -73,7 +74,8 @@ export function migrate(raw: unknown): AppState {
       ...(s.settings ?? {}),
       equipment: { ...base.settings.equipment, ...(s.settings?.equipment ?? {}) }
     },
-    sessions: Array.isArray(s.sessions) ? s.sessions : [],
+    // Workouts finished (tapped Finish) long after their last set are dated at the last set.
+    sessions: Array.isArray(s.sessions) ? s.sessions.map((x) => (x.finishedAt ? { ...x, finishedAt: workoutTime(x) } : x)) : [],
     posture: Array.isArray(s.posture) ? s.posture : [],
     notes: Array.isArray(s.notes) ? s.notes : [],
     spanish: {

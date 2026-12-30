@@ -45,9 +45,12 @@ The key stays on the phone. It's never put in backups and never sent anywhere ex
   - Tuesday: Upper B (overhead press + pulldown), heavy
   - Wednesday: Upper A, light (third day in a row: about 10–15% lighter, a few more reps)
   - Thursday: Upper B, light
+  (A/B shown here for a fresh start; it carries on from your last workout.)
   - Friday: optional; the weekend is rest
 
   Pick other days in **Settings → Training days**. Heavy/light follows the days you actually train in a row, so a rest day makes the next one heavy again. Progression only counts heavy days.
+- **A and B take turns across weeks:** the next workout is always the other one from your last, so a 3-day week (A B A) is followed by B A B, not A B A again. Bonus repeats don't count.
+- **Dated by your sets:** a workout counts on the day you did its sets, even if you tap **Finish** the next morning. One left open is closed automatically after 6 idle hours, dated at its last set (one with nothing logged is dropped).
 - **Missed a day:** the next training day picks up where you left off (miss Wednesday and Thursday gets Wednesday's workout). If one is still left when the week's days run out, Friday–Sunday offers it as an optional catch-up (tap **Not this week** to hide it, e.g. when travelling). Every Monday starts a fresh week. The strip on the Today screen shows the week: ✓ done, the next workout highlighted, then what's planned (L = light).
 - **Time limit:** every plan is built to fit **Settings → Workout length** (30 min by default), counting set-up, your warm-up sets, each set and the rests; accessories are cut first if it won't fit. During a workout the top bar shows time left, and a note appears if you're running long.
 - **Chin tucks on the way:** they're listed first under **On the way in & out** and don't count toward gym time: one set walking in, one walking home. The app keeps them for last while there's gym work left.

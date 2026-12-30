@@ -1,4 +1,4 @@
-import { finished, intensityOn, scheduleTarget, trainedDates, weekSlots } from '../lib/planner';
+import { finished, intensityOn, inTurn, scheduleTarget, trainedDates, weekSlots } from '../lib/planner';
 import type { AppState } from '../lib/types';
 import { addDays, isoDate, sameDay, weekStart, weekdayIndex } from '../lib/util';
 import { IconCheck } from './Icons';
@@ -29,7 +29,8 @@ export default function WeekStrip({ state, now = new Date() }: { state: AppState
     let k = target.slot;
     for (let i = first; i >= 0 && i < trainingDays.length && k < slots.length; i++, k++) {
       const date = addDays(ws, trainingDays[i]);
-      upcoming.set(trainingDays[i], { ...slots[k], intensity: intensityOn(date, trained) });
+      // A/B keeps taking turns from the next workout (it carries over from last week).
+      upcoming.set(trainingDays[i], { ...slots[k], dayType: inTurn(target.dayType, k - target.slot), intensity: intensityOn(date, trained) });
       trained.add(isoDate(date));
     }
   }

@@ -250,7 +250,7 @@ ${exerciseCatalog(settings)}
 
 STATUS
 Regular sessions done: ${n}${isCalibrating(s) ? ` (calibration: session ${n + 1} of ${CALIBRATION_SESSIONS} is next)` : ''}
-WEEKLY SCHEDULE: he trains ${slots.map((x) => DAY_NAMES[x.weekday]).join(', ')}; the other days are rest. ${slots.map((x) => `${DAY_NAMES[x.weekday]} = day ${x.dayType} ${x.intensity}`).join('; ')}. A bonus day (optional) can follow once the week's workouts are done.
+WEEKLY SCHEDULE: he trains ${slots.map((x) => DAY_NAMES[x.weekday]).join(', ')}; the other days are rest. Day A and day B take turns across weeks (after a 3-day week of A B A, the next week starts with B); a third day in a row is a light day. A bonus day (optional) can follow once the week's workouts are done.
 This week: ${wk.regularCount} of ${slots.length} workouts done. If he missed a day, he picks up where he left off — don't try to make up missed work. Heavy/light follows the days he actually trains in a row (a rest day resets it to heavy).
 NEXT WORKOUT: ${target.dayName} (${target.date}) — workout ${target.slot + 1} of ${slots.length} this week — day ${dayType} (A leans on horizontal press/row, B on overhead press/pulldown) — ${target.intensity.toUpperCase()} day.
 ${target.intensity === 'light'

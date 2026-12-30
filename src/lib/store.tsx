@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { requestCards, requestContexts, requestLookalikes, requestPlan, requestStories } from './claude';
-import { budgetSeconds, buildBuiltinPlan, estimateSeconds, fillToTime, fitToTime, planMatches, scheduleTarget, startSession, toStraightSets } from './planner';
+import { budgetSeconds, buildBuiltinPlan, closeStale, estimateSeconds, fillToTime, fitToTime, planMatches, scheduleTarget, startSession, toStraightSets, workoutTime } from './planner';
 import { activeCards, freshContexts, needSentences, stats } from './srs';
 import { NoteSetupError, sendNote, unsent } from './notes';
 import { loadState, requestPersistence, saveState } from './storage';
@@ -220,7 +220,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // Load saved data once.
   useEffect(() => {
     void requestPersistence();
-    loadState().then((s) => {
+    loadState().then((loaded) => {
+      const s = closeStale(loaded);
       let ready = !s.plan && !s.active ? { ...s, plan: buildBuiltinPlan(s) } : s;
       // Plans saved before one-exercise-at-a-time: split the pairs, put dumbbells before cables,
       // then ask Claude for a fresh plan written the new way.
@@ -247,6 +248,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === 'hidden' && ref.current) void saveState(ref.current);
       if (document.visibilityState === 'visible') {
         void syncNotes();
+        // A workout left open since yesterday gets closed (dated at its last set).
+        const cur = ref.current;
+        if (cur?.active) {
+          const closed = closeStale(cur);
+          if (closed !== cur) commit(closed.plan ? closed : { ...closed, plan: buildBuiltinPlan(closed) });
+        }
         // A new day can mean a new week or a missed day: re-target right away, offline too.
         const moved = ensureSchedule();
         if (moved || Date.now() - lastAuto.current > AUTO_EVERY_MS) {
@@ -269,7 +276,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('pagehide', onHide);
     };
-  }, [refreshPlan, ensureSchedule, syncNotes]);
+  }, [refreshPlan, ensureSchedule, syncNotes, commit]);
 
   const startWorkout = useCallback((plan: Plan) => update((s) => (s.active ? s : { ...s, active: startSession(plan) })), [update]);
 
@@ -283,7 +290,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       commit({ ...s, active: null });
       return null;
     }
-    const done = { ...a, finishedAt: new Date().toISOString() };
+    // Dated at the last set if Finish is tapped much later (e.g. the next morning).
+    const done = { ...a, finishedAt: workoutTime(a, new Date().toISOString()) };
     let next: AppState = { ...s, active: null, sessions: [...s.sessions, done] };
     // The plan sticks until it's done. A bonus or catch-up workout leaves the next plan in place
     // unless it no longer fits the schedule.

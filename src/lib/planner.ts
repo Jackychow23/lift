@@ -3,7 +3,8 @@
 import { EXERCISES, EXERCISE_BY_ID } from '../data/exercises';
 import { CALIBRATION_SESSIONS } from './defaults';
 import type { AppState, DayType, Exercise, ExerciseLog, Intensity, Plan, PlanBlock, PlanItem, Session, Settings } from './types';
-import { addDays, DAY_NAMES, e1rm, isoDate, sameDay, sameWeek, uid, weekdayIndex, weekStart } from './util';
+import { addDays, DAY_NAMES, e1rm, isoDate, sameDay, sameWeek, uid, weekdayIndex, weekStart, workoutTime } from './util';
+export { workoutTime } from './util';
 
 // ───────── equipment & weights ─────────
 
@@ -447,7 +448,10 @@ export interface Slot {
   intensity: Intensity;
 }
 
-/** The week's workouts: A/B alternate; heavy on the 1st–2nd day in a row, light from the 3rd. */
+/**
+ * The week's training days: heavy on the 1st–2nd day in a row, light from the 3rd. The A/B here is
+ * only the pattern for a fresh start; the real next A/B carries on from the last workout (nextInTurn).
+ */
 export function weekSlots(days: number[]): Slot[] {
   const sorted = [...new Set(days.filter((d) => d >= 0 && d <= 6))].sort((a, b) => a - b);
   const list = sorted.length ? sorted : [0, 1, 2, 3];
@@ -475,12 +479,46 @@ export const trainedDates = (s: AppState) => new Set(finished(s).map((x) => isoD
 export const intensityOn = (date: Date, trained: Set<string>): Intensity =>
   trained.has(isoDate(addDays(date, -1))) && trained.has(isoDate(addDays(date, -2))) ? 'light' : 'heavy';
 
+const flip = (t: DayType): DayType => (t === 'A' ? 'B' : 'A');
+
+/**
+ * A and B take turns across weeks, not per week: after a 3-day week (A B A) the next week starts
+ * with B. Bonus repeats don't count.
+ */
+export function nextInTurn(s: AppState): DayType {
+  let last: Session | null = null;
+  for (const x of finished(s)) if (!x.bonus && (!last || Date.parse(x.finishedAt!) > Date.parse(last.finishedAt!))) last = x;
+  return last ? flip(last.dayType) : 'A';
+}
+
+/** The k-th workout from now, taking turns from `first`. */
+export const inTurn = (first: DayType, k: number): DayType => (k % 2 === 0 ? first : flip(first));
+
+/**
+ * A workout left open (Finish never tapped) is closed once it's been idle for 6 hours, dated at
+ * its last set, so the next day starts with the next workout. One with nothing logged is dropped.
+ */
+export function closeStale(s: AppState, now = Date.now()): AppState {
+  const a = s.active;
+  if (!a) return s;
+  const times = a.exercises.flatMap((e) => e.sets.filter((x) => x.done && x.doneAt).map((x) => Date.parse(x.doneAt!)));
+  const anyDone = a.exercises.some((e) => e.sets.some((x) => x.done));
+  const lastActive = times.length ? Math.max(...times) : Date.parse(a.startedAt) || now;
+  if (now - lastActive < 6 * 3600_000) return s;
+  // The plan it was started from is done with (or abandoned): a fresh one gets built.
+  const plan = s.plan?.id === a.planId ? null : s.plan;
+  if (!anyDone) return { ...s, active: null, plan };
+  return { ...s, active: null, plan, sessions: [...s.sessions, { ...a, finishedAt: workoutTime(a, new Date(now).toISOString()) }] };
+}
+
 /**
  * What the next workout is. Within a week it picks up where he left off (miss Wednesday and
  * Thursday gets Wednesday's workout); once the week's training days are over, it's next Monday's.
+ * A/B carries on from the last workout.
  */
 export function scheduleTarget(s: AppState, now = new Date()): ScheduleTarget {
   const slots = weekSlots(s.settings.trainingDays);
+  const turn = nextInTurn(s);
   const ws = weekStart(now);
   const regs = finished(s).filter((x) => !x.bonus && sameWeek(new Date(x.finishedAt!), now));
   const today = weekdayIndex(now);
@@ -490,11 +528,11 @@ export function scheduleTarget(s: AppState, now = new Date()): ScheduleTarget {
     const day = daysLeft[0];
     const date = addDays(ws, day);
     const sl = slots[regs.length];
-    return { ...sl, intensity: intensityOn(date, trainedDates(s)), weekOf: isoDate(ws), slot: regs.length, date: isoDate(date), dayName: DAY_NAMES[day] };
+    return { ...sl, dayType: turn, intensity: intensityOn(date, trainedDates(s)), weekOf: isoDate(ws), slot: regs.length, date: isoDate(date), dayName: DAY_NAMES[day] };
   }
   const next = addDays(ws, 7);
   const date = addDays(next, slots[0].weekday);
-  return { ...slots[0], intensity: intensityOn(date, trainedDates(s)), weekOf: isoDate(next), slot: 0, date: isoDate(date), dayName: DAY_NAMES[slots[0].weekday] };
+  return { ...slots[0], dayType: turn, intensity: intensityOn(date, trainedDates(s)), weekOf: isoDate(next), slot: 0, date: isoDate(date), dayName: DAY_NAMES[slots[0].weekday] };
 }
 
 /**
@@ -510,6 +548,7 @@ export function catchUpTarget(s: AppState, now = new Date()): ScheduleTarget | n
   if (!regs.length || regs.length >= slots.length || regs.some((x) => sameDay(new Date(x.finishedAt!), now))) return null;
   return {
     ...slots[regs.length],
+    dayType: nextInTurn(s),
     intensity: intensityOn(now, trainedDates(s)),
     weekOf: isoDate(ws),
     slot: regs.length,

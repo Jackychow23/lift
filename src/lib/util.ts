@@ -1,3 +1,17 @@
+import type { Session } from './types';
+
+/**
+ * When a workout really happened: when its last set was logged. Tapping Finish the next day
+ * doesn't move it to that day. (Within an hour of the last set, Finish is the time.)
+ */
+export function workoutTime(x: Session, finishedAt = x.finishedAt): string | undefined {
+  const times = x.exercises.flatMap((e) => e.sets.filter((st) => st.done && st.doneAt).map((st) => Date.parse(st.doneAt!)));
+  if (!times.length) return finishedAt;
+  const last = Math.max(...times);
+  if (finishedAt && Date.parse(finishedAt) - last <= 3600_000) return finishedAt;
+  return new Date(last + 60_000).toISOString();
+}
+
 export const uid = () =>
   (typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
